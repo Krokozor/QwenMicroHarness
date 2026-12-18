@@ -166,6 +166,49 @@ api.MapPost("/chat", (ChatRequest request) =>
     }
 });
 
+// «Продолжить» (▶): ход по существующей истории без нового user-сообщения.
+api.MapPost("/continue", () =>
+{
+    try
+    {
+        agent.Continue();
+        return Results.Accepted();
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.Conflict(new { error = ex.Message });
+    }
+});
+
+// Вложение: сохранить файл в workdir/attachments/, вернуть путь (агент читает его через read_file).
+api.MapPost("/attach", async (HttpContext http) =>
+{
+    var name = Path.GetFileName(http.Request.Query["name"].ToString());
+    if (string.IsNullOrWhiteSpace(name))
+    {
+        return Results.BadRequest(new { error = "Не удалось понять имя файла." });
+    }
+
+    var attachDir = Path.Combine(settingsStore.ResolveWorkDir(), "attachments");
+    Directory.CreateDirectory(attachDir);
+
+    var target = Path.Combine(attachDir, name);
+    var stem = Path.GetFileNameWithoutExtension(name);
+    var ext = Path.GetExtension(name);
+    for (var n = 1; File.Exists(target); n++)
+    {
+        target = Path.Combine(attachDir, $"{stem}({n}){ext}");
+    }
+
+    await using (var fs = File.Create(target))
+    {
+        await http.Request.Body.CopyToAsync(fs, http.RequestAborted);
+    }
+
+    var info = new FileInfo(target);
+    return Results.Ok(new { path = target, name = Path.GetFileName(target), size = info.Length });
+});
+
 api.MapPost("/stop", () =>
 {
     agent.Stop();

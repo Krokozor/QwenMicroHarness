@@ -46,6 +46,29 @@ public sealed class AgentLoop
         _ = Task.Run(() => RunAsync(cts.Token));
     }
 
+    /// <summary>
+    /// «Продолжить» (▶): прогон по существующей истории без нового user-сообщения.
+    /// Нужно после Stop или упора в лимит итераций — агент продолжает с места остановки.
+    /// </summary>
+    public void Continue()
+    {
+        if (_store.Messages.Count == 0)
+        {
+            throw new InvalidOperationException("История пуста — нечего продолжать.");
+        }
+
+        if (!_runLock.Wait(0))
+        {
+            throw new InvalidOperationException("Агент уже работает — дождись ответа или нажми Stop.");
+        }
+
+        _store.RepairDanglingToolCalls();
+
+        var cts = new CancellationTokenSource();
+        _runCts = cts;
+        _ = Task.Run(() => RunAsync(cts.Token));
+    }
+
     /// <summary>Отменить текущий прогон.</summary>
     public void Stop()
     {

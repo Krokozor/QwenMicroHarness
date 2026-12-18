@@ -3,5 +3,6 @@ obj/
 data/
 publish/
 dist/
+attachments/
 *.user
 .ruff_cache/

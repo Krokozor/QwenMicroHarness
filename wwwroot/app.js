@@ -8,6 +8,7 @@ let running = false;
 let streamBubble = null;   // текущий стримящийся assistant-баббл
 let streamReasoning = null;
 const toolCards = new Map(); // id вызова → DOM-карточка
+let pendingAttachments = []; // загруженные, но ещё не отправленные вложения
 
 // ── Уведомления и подтверждения (свои, вместо нативных alert/confirm/prompt) ──────────
 
@@ -158,6 +159,7 @@ function handleEvent(type, data) {
         case "history_cleared":
             $("messages").innerHTML = "";
             addNote("История очищена.");
+            updateComposerState();
             break;
     }
 }
@@ -247,8 +249,14 @@ function scrollChat() {
 
 function setRunning(value) {
     running = value;
-    $("btnSend").disabled = value;
-    $("btnStop").hidden = !value;
+    updateComposerState();
+}
+
+function updateComposerState() {
+    const hasUserMsg = !!document.querySelector("#messages .msg.user");
+    $("btnSend").disabled = running;
+    $("btnStop").hidden = !running;
+    $("btnContinue").disabled = running || !hasUserMsg;
 }
 
 // ── История ──────────────────────────────────────────────────────────────────────────
@@ -288,6 +296,7 @@ async function reloadHistory() {
         }
     }
     scrollChat();
+    updateComposerState();
 }
 
 // ── Отправка ─────────────────────────────────────────────────────────────────────────
@@ -295,14 +304,24 @@ async function reloadHistory() {
 async function send() {
     const input = $("input");
     const text = input.value.trim();
-    if (!text || running) return;
+    if ((!text && pendingAttachments.length === 0) || running) return;
     $("welcomeCard")?.remove();
     input.value = "";
-    addMessage("user", text);
+
+    // Вложения анонсим в тексте — агент читает файлы через read_file.
+    let fullText = text;
+    if (pendingAttachments.length > 0) {
+        const paths = pendingAttachments.map((a) => a.path).join(", ");
+        fullText = (text ? text + "\n\n" : "") + "[Приложены файлы (читай через read_file): " + paths + "]";
+    }
+    pendingAttachments = [];
+    renderAttachChips();
+
+    addMessage("user", fullText);
     resetStream();
     setRunning(true);
     try {
-        await api("/api/chat", { method: "POST", json: { text } });
+        await api("/api/chat", { method: "POST", json: { text: fullText } });
     } catch (error) {
         setRunning(false);
         addMessage("error", "⚠ " + error.message);
@@ -826,6 +845,62 @@ $("effortSelect").onchange = async () => {
         toast("Effort: " + error.message, "error");
     }
 };
+
+// Вложения: 📎 → загрузка в workdir/attachments → чипы над полем ввода.
+$("fileInput").onchange = async (event) => {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+    for (const file of files) {
+        try {
+            const result = await api("/api/attach?name=" + encodeURIComponent(file.name), {
+                method: "POST",
+                body: file,
+            });
+            pendingAttachments.push(result);
+        } catch (error) {
+            toast("Не удалось загрузить " + file.name + ": " + error.message, "error");
+        }
+    }
+    event.target.value = ""; // чтобы тот же файл можно было выбрать снова
+    renderAttachChips();
+};
+
+function renderAttachChips() {
+    const box = $("attachChips");
+    box.innerHTML = "";
+    if (pendingAttachments.length === 0) {
+        box.hidden = true;
+        return;
+    }
+    box.hidden = false;
+    for (const att of pendingAttachments) {
+        const chip = document.createElement("span");
+        chip.className = "attach-chip";
+        const label = document.createElement("span");
+        label.textContent = att.name;
+        label.title = att.path;
+        const remove = document.createElement("button");
+        remove.textContent = "✕";
+        remove.title = "Убрать вложение";
+        remove.onclick = () => {
+            pendingAttachments = pendingAttachments.filter((a) => a !== att);
+            renderAttachChips();
+        };
+        chip.append(label, remove);
+        box.appendChild(chip);
+    }
+}
+
+// «Продолжить» (▶): ход по текущей истории без нового сообщения.
+$("btnContinue").onclick = async () => {
+    setRunning(true);
+    try {
+        await api("/api/continue", { method: "POST" });
+    } catch (error) {
+        setRunning(false);
+        toast("Продолжить: " + error.message, "error");
+    }
+};
 $("input").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
@@ -835,11 +910,13 @@ $("input").addEventListener("keydown", (event) => {
 $("btnSettings").onclick = openSettings;
 $("btnSaveSettings").onclick = () => saveSettings().catch((e) => toast(e.message, "error"));
 $("btnCloseSettings").onclick = () => { $("settingsOverlay").hidden = true; };
-$("btnResetChat").onclick = async () => {
+async function clearChat() {
     if (!(await ask({ message: "Сбросить историю чата?", okLabel: "Сбросить", danger: true }))) return;
     await api("/api/reset", { method: "POST" });
     $("settingsOverlay").hidden = true;
-};
+}
+$("btnResetChat").onclick = clearChat;
+$("btnClearChat").onclick = clearChat;
 $("btnTunnel").onclick = async () => {
     try {
         if (lastState && lastState.tunnel.state === "Running") {

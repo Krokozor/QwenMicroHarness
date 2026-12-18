@@ -216,17 +216,16 @@ main {
 /* composer */
 #composer {
   display: flex;
+  flex-direction: column;
   gap: 8px;
   padding: 10px;
   border-top: 1px solid var(--border);
-  align-items: flex-end;
 }
 
 #input {
-  flex: 1;
   resize: vertical;
   min-height: 42px;
-  max-height: 160px;
+  max-height: 200px;
   background: var(--bg3);
   color: var(--text);
   border: 1px solid var(--border);
@@ -237,35 +236,90 @@ main {
 
 #input:focus { outline: none; border-color: var(--accent); }
 
-.composer-buttons { display: flex; gap: 6px; }
+#composerBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#btnSend { margin-left: auto; }
+
+/* Кнопки — стащили из Shoggoth (.btn / .btn-primary / .btn-danger / .btn-continue) */
+.btn {
+  background: var(--bg3);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #10131a;
+  font-weight: 600;
+}
+
+.btn-danger { color: var(--red); }
+.btn-danger:hover { border-color: var(--red); }
+
+.btn-continue { padding: 6px 10px; font-weight: 700; }
+
+.btn-attach {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 6px 10px;
+}
 
 .effort-select {
   background: var(--bg3);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 6px;
+  border-radius: 6px;
+  padding: 6px 8px;
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  max-width: 160px;
 }
 
 .effort-select:hover,
 .effort-select:focus { border-color: var(--accent); outline: none; }
 
-#composer button {
-  border: 1px solid var(--border);
-  background: var(--bg3);
-  color: var(--text);
-  border-radius: 8px;
-  padding: 9px 14px;
-  cursor: pointer;
-  font-size: 15px;
+/* Чипы вложений */
+.attach-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-#composer button:hover { border-color: var(--accent); }
-#composer button.danger { color: var(--red); }
-#composer button:disabled { opacity: 0.5; cursor: default; }
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--bg3);
+}
+
+.attach-chip button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--muted);
+  padding: 0;
+  font-size: 12px;
+}
+
+.attach-chip button:hover { color: var(--red); }
 
 /* ── Console panel ──────────────────────────────────── */
 #consolePanel {
