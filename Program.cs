@@ -228,17 +228,6 @@ api.MapPost("/console/sessions/{id:int}/kill", (int id) =>
 // ── Туннель ──────────────────────────────────────────────────────────────────────────
 api.MapPost("/tunnel/start", async () =>
 {
-    // Туннель без пароля = shell для всех, кто узнает ссылку. Отказываем на сервере,
-    // а не только на confirm в UI — API не должен быть доверчивее человека.
-    if (string.IsNullOrEmpty(settingsStore.Current.Server.Password))
-    {
-        return Results.BadRequest(new
-        {
-            error = "Туннель без пароля запрещён: любой, кто узнает ссылку, получит shell на этой машине. " +
-                    "Поставь пароль в настройках (⚙) и попробуй снова.",
-        });
-    }
-
     try
     {
         await tunnel.StartAsync(settingsStore.Current.Tunnel.CloudflaredPath, settingsStore.Current.Server.Port);
@@ -343,10 +332,6 @@ app.Lifetime.ApplicationStarted.Register(() =>
     Console.WriteLine($"  UI:      {localUrl}");
     Console.WriteLine($"  Данные:  {dataDir}");
     Console.WriteLine($"  WorkDir: {settingsStore.ResolveWorkDir()}");
-    if (string.IsNullOrEmpty(settingsStore.Current.Server.Password))
-    {
-        Console.WriteLine("  ВНИМАНИЕ: пароль не задан — туннель без пароля будет отклонён.");
-    }
 
     Console.WriteLine();
 

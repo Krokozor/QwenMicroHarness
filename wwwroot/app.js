@@ -845,13 +845,6 @@ $("btnTunnel").onclick = async () => {
         if (lastState && lastState.tunnel.state === "Running") {
             await api("/api/tunnel/stop", { method: "POST" });
         } else {
-            // Сервер всё равно откажет без пароля — встретим пользователя у нужного поля.
-            if (!lastState?.server?.hasPassword) {
-                toast("Туннель без пароля запрещён: любой со ссылкой получит доступ к машине. Поставь пароль — и попробуй снова.", "warn");
-                await openSettings();
-                $("setPassword").focus();
-                return;
-            }
             await api("/api/tunnel/start", { method: "POST" });
         }
         await refreshState();
