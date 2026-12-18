@@ -49,7 +49,7 @@ var shell = new ShellTool(dataDir, settingsStore.ResolveWorkDir);
 var llm = new LlmClient();
 var agent = new AgentLoop(chatStore, llm, settingsStore, hub, shell);
 var tunnel = new CloudflareTunnel(hub, "tunnel", dataDir);
-var shareTunnel = new CloudflareTunnel(hub, "share", dataDir);
+var shareTunnel = new TunnelSlot(hub, "share", dataDir);
 var share = new ShareInfo();
 
 // Свободный порт: если занят (второй экземпляр) — берём следующий, а не падаем.
@@ -125,6 +125,19 @@ api.MapPost("/settings", (AppSettings update) =>
     {
         next.Server.Password = current.Server.Password;
     }
+
+    // Системный промпт: null = поле не присылали (сохраняем текущий);
+    // "" = пользователь очистил поле (вернётся встроенный промпт).
+    if (next.SystemPrompt is null)
+    {
+        next.SystemPrompt = current.SystemPrompt;
+    }
+
+    // Base URL правится окном «Обмен» (/api/connect), reasoning effort — селектором (/api/effort);
+    // окно настроек их не трогает и не присылает — сохраняем текущие, чтобы частичный
+    // payload не затирал их дефолтами (иначе сохранение настроек обнуляет baseUrl).
+    next.Llm.BaseUrl = current.Llm.BaseUrl;
+    next.Llm.ReasoningEffort = current.Llm.ReasoningEffort;
 
     settingsStore.Save(next);
     return Results.Ok(BuildStateView());
@@ -313,18 +326,18 @@ api.MapPost("/share/start", async (ShareStartRequest request, HttpContext http) 
         return Results.BadRequest(new { error = "Это порт самого интерфейса — туннелировать его не нужно" });
     }
 
-    // Перенос на другой порт: гасим предыдущий туннель и стартуем заново.
-    if (shareTunnel.State is TunnelState.Starting or TunnelState.Downloading or TunnelState.Running)
-    {
-        shareTunnel.Stop();
-    }
+    var provider = string.IsNullOrWhiteSpace(request.Provider)
+        ? "cloudflare"
+        : request.Provider.Trim().ToLowerInvariant();
 
     share.Port = request.Port;
     share.Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
 
     try
     {
-        await shareTunnel.StartAsync(settingsStore.Current.Tunnel.CloudflaredPath, share.Port, http.RequestAborted);
+        // TunnelSlot.StartAsync внутри гасит прошлый туннель (какого бы провайдера он
+        // ни был) — нажатие на кнопку другого провайдера отключает старый и поднимает новый.
+        await shareTunnel.StartAsync(provider, share.Port, settingsStore.Current.Tunnel.CloudflaredPath, http.RequestAborted);
         return Results.Ok(BuildShareView());
     }
     catch (Exception ex)
@@ -501,6 +514,8 @@ object BuildStateView()
         workDir = settingsStore.ResolveWorkDir(),
         agentRunning = agent.IsRunning,
         cloudflaredFound = CloudflareTunnel.FindCloudflared(settings.Tunnel.CloudflaredPath) is not null,
+        // Пустая строка = используется встроенный промпт (AgentLoop.DefaultSystemPrompt).
+        systemPrompt = settings.SystemPrompt ?? "",
     };
 }
 
@@ -511,6 +526,7 @@ object BuildShareView()
     {
         state = shareTunnel.State.ToString(),
         url,
+        provider = shareTunnel.Provider,
         port = share.Port,
         model = share.Model,
         error = shareTunnel.Error,
@@ -598,10 +614,12 @@ async Task<object> ApplyAndTestAsync(string url, string? key, string? model, Can
             Model = model ?? current.Llm.Model,
             Temperature = current.Llm.Temperature,
             MaxTokens = current.Llm.MaxTokens,
+            ReasoningEffort = current.Llm.ReasoningEffort, // не затираем дефолтом
         },
         Server = current.Server,
         Tunnel = current.Tunnel,
         WorkDir = current.WorkDir,
+        SystemPrompt = current.SystemPrompt, // подключение к модели не должно сбрасывать промпт
     });
 
     return new { ok = true, model = test.Model ?? model ?? current.Llm.Model, error = (string?)null };
@@ -613,7 +631,7 @@ public sealed record EffortRequest(string? Effort);
 
 public sealed record ProbeRequest(int Port);
 
-public sealed record ShareStartRequest(int Port, string? Model);
+public sealed record ShareStartRequest(int Port, string? Model, string? Provider);
 
 public sealed record ConnectRequest(string? Text);
 

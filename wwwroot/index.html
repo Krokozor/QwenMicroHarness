@@ -11,13 +11,11 @@
   <header>
     <div class="brand">Qwen<span>Micro</span>Harness</div>
     <div class="status">
-      <span id="llmChip" class="chip" title="LLM endpoint">LLM: …</span>
-      <span id="tunnelChip" class="chip" title="CF-туннель">туннель: выкл</span>
+      <button id="llmChip" class="chip" title="Где сейчас ЛЛМ — открыть «Обмен»">LLM: …</button>
+      <button id="btnUiTunnel" class="chip" title="Туннель на мой интерфейс — для друга-наблюдателя">🌐 туннель: выкл</button>
       <a id="tunnelLink" class="chip link" target="_blank" rel="noopener" hidden></a>
-      <button id="btnTunnel" class="chip btn" title="Запустить/остановить CF-туннель на web-интерфейс">▶ туннель</button>
-      <span id="shareChip" class="chip" title="Туннель на локальную модель">модель: выкл</span>
-      <button id="btnShare" class="chip btn" title="Поделиться локальной моделью с другом">📡 модель</button>
     </div>
+    <button id="btnExchange" class="btn btn-primary" title="Локальная модель / модель друга / дать модель другу">🔗 обмен</button>
     <button id="btnSettings" class="icon-btn" title="Настройки">⚙</button>
   </header>
 
@@ -54,13 +52,67 @@
     </aside>
   </main>
 
+  <!-- «Обмен» — три вкладки по ролям. Туннель на интерфейс живёт в шапке, здесь его нет. -->
+  <div id="exchangeOverlay" class="overlay" hidden>
+    <div class="settings-box">
+      <h2>🔗 Обмен</h2>
+      <div id="exLlmStatus" class="ex-status muted">LLM не подключён</div>
+
+      <div class="ex-tabs">
+        <button class="ex-tab active" data-tab="local">Локальная модель</button>
+        <button class="ex-tab" data-tab="friend">Модель друга</button>
+        <button class="ex-tab" data-tab="give">Дать модель другу</button>
+      </div>
+
+      <div id="exPaneLocal" class="ex-pane">
+        <div class="ex-step">Найду модель, которая уже стоит на этом компьютере — ничего не туннелируется:</div>
+        <button id="btnDetectLocal" class="btn">Найти локальную модель</button>
+        <div id="exDetectingLocal" class="muted" hidden>Ищем локальные модели…</div>
+        <div id="exLocalList" class="ex-candidates"></div>
+      </div>
+
+      <div id="exPaneFriend" class="ex-pane" hidden>
+        <div class="ex-step">Вставь ссылку или конфиг, который прислал друг:</div>
+        <textarea id="exBundle" rows="3"
+          placeholder="https://xxx.trycloudflare.com/v1  или  {"url": "…", "model": "…"}"></textarea>
+        <button id="btnExConnect" class="primary btn-big">Подключиться</button>
+        <div class="ex-hint muted">Модель на этом же компьютере? Тогда туннель не нужен — вкладка «Локальная модель».
+          Ссылка друга должна вести на его модель-сервер (из вкладки «Дать модель другу»).</div>
+      </div>
+
+      <div id="exPaneGive" class="ex-pane" hidden>
+        <div class="ex-step">1 · Найди свой локальный сервер (зелёным = найдено) или укажи порт:</div>
+        <div class="ex-row">
+          <button id="btnDetectGive" class="btn">Найти локальную модель</button>
+          <input id="exSharePort" class="ex-port" placeholder="порт, 8001">
+        </div>
+        <div id="exGiveList" class="ex-candidates"></div>
+        <div class="ex-step">2 · Туннель — нажми на провайдера, чтобы поднять туннель к указанному порту:</div>
+        <div class="ex-row ex-providers" id="exProviders">
+          <button class="btn provider-btn" data-provider="cloudflare" title="Cloudflare quick tunnel (trycloudflare.com)">☁️ Cloudflare</button>
+          <button class="btn provider-btn" data-provider="serveo" title="Serveo (SSH, без аккаунта; анонимный туннель живёт ~10 минут)">🔑 Serveo</button>
+        </div>
+        <div id="exProviderStatus" class="muted"></div>
+        <div class="ex-step">3 · Конфиг для друга — скопируй и отправь:</div>
+        <textarea id="exShareBundle" rows="3" readonly placeholder="Появится, когда туннель поднимется"></textarea>
+        <div class="ex-row">
+          <button id="btnExCopy" class="primary">Скопировать конфиг</button>
+          <button id="exShareStop" class="link-btn" hidden>остановить туннель модели</button>
+        </div>
+        <div id="exShareState" class="muted"></div>
+      </div>
+
+      <div class="row buttons">
+        <button id="btnExClose">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
   <div id="settingsOverlay" class="overlay" hidden>
     <div class="settings-box">
       <h2>Настройки</h2>
+      <p class="hint">Адрес ЛЛМ, конфиг и туннель — в окне «🔗 обмен». Здесь — параметры модели, сервера и промпт агента.</p>
 
-      <label>LLM Base URL
-        <input id="setBaseUrl" placeholder="http://127.0.0.1:8001/v1  (сервер друга или локальный llama-server)">
-      </label>
       <label>API key
         <input id="setApiKey" placeholder="пусто — без ключа">
       </label>
@@ -86,6 +138,9 @@
       <label>cloudflared.exe
         <input id="setCloudflared" placeholder="автопоиск: V:\Tunnel\CF, папка приложения, PATH">
       </label>
+      <label>Системный промпт агента
+        <textarea id="setSystemPrompt" rows="4" placeholder="пусто — используется встроенный промпт харнесса"></textarea>
+      </label>
 
       <div class="row buttons">
         <button id="btnSaveSettings" class="primary">Сохранить</button>
@@ -93,42 +148,6 @@
         <button id="btnCloseSettings">Закрыть</button>
       </div>
       <p class="hint">Порт и адрес привязки меняются в <code>data/settings.json</code> + рестарт. Сейчас: <span id="portLabel"></span></p>
-    </div>
-  </div>
-
-  <div id="shareOverlay" class="overlay" hidden>
-    <div class="settings-box">
-      <h2>📡 Поделиться моделью</h2>
-      <p class="hint">
-        Друг скопирует конфиг и вставит его у себя — и Квен будет работать на его компьютере,
-        а думать будет твоя модель. Ссылка работает, пока туннель запущен.
-      </p>
-
-      <div id="shareDetecting" class="muted" hidden>Ищем локальные модели…</div>
-      <div id="shareCandidates"></div>
-
-      <div id="shareRunning" hidden>
-        <p>Модель доступна по ссылке:</p>
-        <p><a id="shareUrlLink" class="chip link" target="_blank" rel="noopener"></a></p>
-        <label>Конфиг для друга — скопируй и отправь:
-          <textarea id="shareBundle" readonly rows="3"></textarea>
-        </label>
-        <div class="row buttons">
-          <button id="btnCopyBundle" class="primary">Скопировать конфиг</button>
-          <button id="btnShareStop" class="danger">Остановить туннель</button>
-        </div>
-      </div>
-
-      <div id="shareManual">
-        <label>Или укажи порт вручную (число или URL):
-          <input id="sharePortInput" placeholder="8001">
-        </label>
-        <button id="btnShareStart">Поделиться этим портом</button>
-      </div>
-
-      <div class="row buttons">
-        <button id="btnShareClose">Закрыть</button>
-      </div>
     </div>
   </div>
 

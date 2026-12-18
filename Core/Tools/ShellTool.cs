@@ -101,6 +101,8 @@ public sealed partial class ShellTool : IDisposable
             var input = GetString(root, "input");
             var interpreter = GetString(root, "interpreter");
             var sessionId = TryGetInt(root, "session_id");
+            var keys = GetStringArray(root, "keys");
+            var enter = GetBool(root, "enter") ?? true;
             var timeoutSeconds = TryGetInt(root, "timeout_seconds") ?? 60;
             var waitMs = TryGetInt(root, "wait_ms") ?? 15_000;
             var quietMs = TryGetInt(root, "quiet_ms") ?? 1_200;
@@ -116,7 +118,7 @@ public sealed partial class ShellTool : IDisposable
                     return "Error: передай либо command (новая сессия), либо session_id (существующая), не оба";
                 }
 
-                return await ContinueSessionAsync(sessionId.Value, input, waitMs, quietMs, cancellationToken);
+                return await ContinueSessionAsync(sessionId.Value, input, keys, enter, waitMs, quietMs, cancellationToken);
             }
 
             if (string.IsNullOrWhiteSpace(command))
@@ -228,7 +230,7 @@ public sealed partial class ShellTool : IDisposable
     // ── Продолжение сессии ─────────────────────────────────────────────────────────────
 
     private async Task<string> ContinueSessionAsync(
-        int sessionId, string? input, int waitMs, int quietMs, CancellationToken ct)
+        int sessionId, string? input, IReadOnlyList<string>? keys, bool enter, int waitMs, int quietMs, CancellationToken ct)
     {
         ShellSession session;
         lock (_gate)
@@ -242,7 +244,9 @@ public sealed partial class ShellTool : IDisposable
             }
         }
 
-        if (input is not null)
+        var hasInput = !string.IsNullOrEmpty(input);
+        var hasKeys = keys is { Count: > 0 };
+        if (hasInput || hasKeys)
         {
             if (session.Exited)
             {
@@ -250,9 +254,18 @@ public sealed partial class ShellTool : IDisposable
                        "Новый ввод невозможен — запусти новую сессию через command.";
             }
 
+            var bytes = BuildInputBytes(input, keys, enter, out var keyError);
+            if (keyError is not null)
+            {
+                return $"Error: {keyError}";
+            }
+
             try
             {
-                session.Pty.Send(BuildInputBytes(input));
+                if (bytes.Length > 0)
+                {
+                    session.Pty.Send(bytes);
+                }
             }
             catch (Exception ex)
             {
@@ -499,16 +512,22 @@ public sealed partial class ShellTool : IDisposable
         return "cmd /c chcp 65001 >nul & " + command;
     }
 
-    /// <summary>Текст → байты ввода: \n → \r, в конце Enter.</summary>
-    private static byte[] BuildInputBytes(string input)
+    /// <summary>
+    /// Ввод → байты: текст ( \n → \r) + авто-Enter после текста (если enter != false) + спецклавиши из keys.
+    /// Прежнее поведение сохранено: input «печатает и отправляет» (Enter в конце). Неизвестное имя
+    /// клавиши → keyError (вызывающий вернёт ошибку модели).
+    /// </summary>
+    private static byte[] BuildInputBytes(string? input, IReadOnlyList<string>? keys, bool enter, out string? keyError)
     {
-        var normalized = input.Replace("\r\n", "\n").Replace("\r", "\n");
-        if (!normalized.EndsWith('\n'))
+        keyError = null;
+        var bytes = new List<byte>();
+
+        var normalized = (input ?? string.Empty).Replace("\r\n", "\n").Replace("\r", "\n");
+        if (normalized.Length > 0 && !normalized.EndsWith('\n') && enter)
         {
-            normalized += "\n";
+            normalized += "\n"; // авто-Enter после текста
         }
 
-        var bytes = new List<byte>(Encoding.UTF8.GetByteCount(normalized) + 1);
         foreach (var ch in normalized)
         {
             if (ch == '\n')
@@ -521,7 +540,73 @@ public sealed partial class ShellTool : IDisposable
             }
         }
 
+        if (keys is { Count: > 0 })
+        {
+            foreach (var key in keys)
+            {
+                if (!TryGetKeyBytes(key, out var keyBytes))
+                {
+                    keyError = $"неизвестная клавиша '{key}' (доступно: enter, tab, escape, backspace, " +
+                               "ctrl_c, ctrl_d, up, down, left, right, home, end, delete, insert, " +
+                               "pageup, pagedown, f1-f12)";
+                    return [];
+                }
+
+                bytes.AddRange(keyBytes);
+            }
+        }
+
         return [.. bytes];
+    }
+
+    /// <summary>Спецклавиша → байты терминала (ANSI/VT-последовательности + контрольные коды).</summary>
+    private static bool TryGetKeyBytes(string key, out byte[] bytes)
+    {
+        static byte[] Seq(params int[] codes)
+        {
+            var result = new byte[codes.Length];
+            for (var i = 0; i < codes.Length; i++)
+            {
+                result[i] = (byte)codes[i];
+            }
+
+            return result;
+        }
+
+        const byte Esc = 0x1B;
+        bytes = key.Trim().ToLowerInvariant() switch
+        {
+            "enter" or "return" => [0x0D],
+            "tab" => [0x09],
+            "escape" or "esc" => [Esc],
+            "backspace" => [0x08],
+            "ctrl_c" => [0x03],
+            "ctrl_d" => [0x04],
+            "up" => Seq(Esc, '[', 'A'),
+            "down" => Seq(Esc, '[', 'B'),
+            "right" => Seq(Esc, '[', 'C'),
+            "left" => Seq(Esc, '[', 'D'),
+            "home" => Seq(Esc, '[', 'H'),
+            "end" => Seq(Esc, '[', 'F'),
+            "delete" or "del" => Seq(Esc, '[', '3', '~'),
+            "insert" or "ins" => Seq(Esc, '[', '2', '~'),
+            "pageup" => Seq(Esc, '[', '5', '~'),
+            "pagedown" => Seq(Esc, '[', '6', '~'),
+            "f1" => Seq(Esc, 'O', 'P'),
+            "f2" => Seq(Esc, 'O', 'Q'),
+            "f3" => Seq(Esc, 'O', 'R'),
+            "f4" => Seq(Esc, 'O', 'S'),
+            "f5" => Seq(Esc, '[', '1', '5', '~'),
+            "f6" => Seq(Esc, '[', '1', '7', '~'),
+            "f7" => Seq(Esc, '[', '1', '8', '~'),
+            "f8" => Seq(Esc, '[', '1', '9', '~'),
+            "f9" => Seq(Esc, '[', '2', '0', '~'),
+            "f10" => Seq(Esc, '[', '2', '1', '~'),
+            "f11" => Seq(Esc, '[', '2', '3', '~'),
+            "f12" => Seq(Esc, '[', '2', '4', '~'),
+            _ => [],
+        };
+        return bytes.Length > 0;
     }
 
     [GeneratedRegex("\x1B\\[[0-9;?]*[ -/]*[@-~]|\x1B\\][^\x07\x1B]*(?:\x07|\x1B\\\\)|\x1B[@-Z\\\\-_]")]
@@ -575,6 +660,41 @@ public sealed partial class ShellTool : IDisposable
         {
             JsonValueKind.Number when prop.TryGetInt32(out var value) => value,
             JsonValueKind.String when int.TryParse(prop.GetString(), out var value) => value,
+            _ => null,
+        };
+    }
+
+    private static IReadOnlyList<string>? GetStringArray(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var list = new List<string>();
+        foreach (var item in prop.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } value)
+            {
+                list.Add(value);
+            }
+        }
+
+        return list.Count > 0 ? list : null;
+    }
+
+    private static bool? GetBool(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop))
+        {
+            return null;
+        }
+
+        return prop.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String when bool.TryParse(prop.GetString(), out var value) => value,
             _ => null,
         };
     }

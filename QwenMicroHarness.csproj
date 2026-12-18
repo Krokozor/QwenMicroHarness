@@ -15,4 +15,9 @@
     <None Remove="dist/**" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- HTML-парсер для webfetch (markdown/outline/section/element) — порт из QwenPlayground. -->
+    <PackageReference Include="AngleSharp" Version="1.7.3" />
+  </ItemGroup>
+
 </Project>

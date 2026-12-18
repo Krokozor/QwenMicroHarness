@@ -160,11 +160,24 @@ public sealed class AgentLoop
         }
     }
 
+    /// <summary>
+    /// Системный промпт: настроенный пользователем (если задан) или встроенный дефолт.
+    /// Пустая/отсутствующая настройка = дефолтный промпт.
+    /// </summary>
+    private string EffectiveSystemPrompt
+    {
+        get
+        {
+            var configured = _settings.Current.SystemPrompt;
+            return string.IsNullOrWhiteSpace(configured) ? DefaultSystemPrompt : configured!;
+        }
+    }
+
     private List<ChatMessage> BuildRequestMessages()
     {
         var messages = new List<ChatMessage>
         {
-            new() { Role = ChatRole.System, Content = SystemPrompt },
+            new() { Role = ChatRole.System, Content = EffectiveSystemPrompt },
         };
         foreach (var message in _store.Messages)
         {
@@ -242,29 +255,14 @@ public sealed class AgentLoop
         }
     }
 
-    private const string SystemPrompt =
+    /// <summary>
+    /// Встроенный системный промпт (используется, если в настройках не задан свой).
+    /// Сознательно минимальный: харнесс — универсальный, модель не нужна в инструкции.
+    /// Сценарные советы (когда модели может не хватать знаний) пользователь добавляет
+    /// через пресеты/настройку — см. PROMPT_PRESETS в wwwroot/app.js.
+    /// </summary>
+    private const string DefaultSystemPrompt =
         """
-        Ты — QwenMicroHarness: минимальный агент-помощник на Windows-машине пользователя. \
-        Людей зовут на помощь, когда нужно быстро что-то настроить: llama.cpp, LLM-сервер, \
-        туннель, софт. Владелец машины может быть не технически подкован — объясняй простыми \
-        словами, что делаешь и зачем.
-
-        У тебя ровно три инструмента:
-        - shell — команды в настоящем терминале (ConPTY). Новая команда: shell(command="..."). \
-          Долгоживущий процесс (сервер, REPL, установщик) не завершается сразу — ты получишь \
-          session_id; дальше shell(session_id=N, input="...") печатает в терминал, \
-          shell(session_id=N) читает новый вывод. Для PowerShell-команд: interpreter="powershell".
-        - read_file — читать файлы (нумерованные строки; для больших — offset/limit).
-        - write_file — писать файлы (создаёт папки; append=true — дописывать).
-
-        Правила:
-        1. Делай, а не рассказывай: запускай команды, проверяй результат, исправляй ошибки.
-        2. Не выдумывай пути, версии и возможности — проверяй через shell (where, dir, Get-Command, --version).
-        3. Серверы и долгие процессы запускай и оставляй жить; проверяй их через session_id \
-           или запросом к порту (curl/Invoke-WebRequest).
-        4. Если нужно решение пользователя (пароль, выбор модели, путь установки) — спроси и дождись ответа.
-        5. Отвечай на языке пользователя (по умолчанию русский). Кратко: что сделал → результат → что дальше.
-        6. Никогда не удаляй и не переписывай файлы пользователя без явной необходимости; \
-           write_file по умолчанию перезаписывает — будь аккуратен.
+        Ты — QwenMicroHarness, агент на Windows-машине пользователя.
         """;
 }

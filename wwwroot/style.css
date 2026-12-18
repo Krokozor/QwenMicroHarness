@@ -270,6 +270,17 @@ main {
 
 .btn-continue { padding: 6px 10px; font-weight: 700; }
 
+/* Кнопки провайдеров туннеля: зелёная — когда туннель этого провайдера поднят. */
+.ex-providers { flex-wrap: wrap; gap: 8px; }
+.provider-btn.active {
+  background: #2b3a26;
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 600;
+}
+
+
+
 .btn-attach {
   display: inline-flex;
   align-items: center;
@@ -463,27 +474,85 @@ main {
 .hint { color: var(--muted); font-size: 12px; margin-bottom: 0; }
 .hint code { font-family: var(--mono); }
 
-/* ── Поделиться моделью ─────────────────────────────── */
-#shareCandidates {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
-}
+/* ── «Обмен» ────────────────────────────────────────── */
+.ex-status { margin-bottom: 12px; font-size: 13px; }
+.ex-tunnel-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 
-.candidate {
-  text-align: left;
+.ex-block { margin-bottom: 16px; }
+.ex-block h3 { margin: 0 0 8px; font-size: 13px; color: var(--accent); }
+.ex-hint { font-size: 12px; margin: 8px 0 6px; }
+.ex-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ex-row .ex-port { display: inline-block; width: 110px; margin-top: 0; }
+
+.ex-tabs { display: flex; gap: 6px; margin: 10px 0 12px; }
+.ex-tab {
+  flex: 1;
   border: 1px solid var(--border);
   background: var(--bg3);
-  color: var(--text);
+  color: var(--muted);
   border-radius: 8px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   cursor: pointer;
   font: inherit;
   font-size: 13px;
 }
+.ex-tab:hover { border-color: var(--accent); }
+.ex-tab.active { border-color: var(--accent); color: var(--accent); background: var(--bg2); }
 
-.candidate:hover { border-color: var(--accent); }
+.ex-pane { display: flex; flex-direction: column; gap: 8px; }
+.ex-step { font-size: 12.5px; color: var(--muted); }
+.ex-or { text-align: center; color: var(--muted); font-size: 12px; }
+.ex-candidates { display: flex; flex-direction: column; gap: 6px; }
+
+.settings-box .link-btn {
+  border: none;
+  background: none;
+  color: var(--red);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 0;
+}
+.settings-box .link-btn:hover { text-decoration: underline; border: none; }
+
+#exCandidates { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+
+.candidate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg3);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.candidate span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.candidate button {
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.candidate button:hover { border-color: var(--accent); }
+.candidate.found { border-color: #3b5334; }
+.candidate.found span { color: var(--green); }
+
+.btn-big {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
 
 .settings-box textarea {
   display: block;
@@ -500,56 +569,6 @@ main {
 }
 
 .settings-box textarea:focus { outline: none; border-color: var(--accent); }
-
-#shareManual { margin-top: 10px; }
-
-/* ── Welcome-карточка (первый запуск гостя) ────────── */
-.welcome-card {
-  align-self: center;
-  width: min(480px, 100%);
-  background: var(--bg3);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.welcome-title { font-size: 16px; font-weight: 700; }
-.welcome-sub { color: var(--muted); font-size: 13px; }
-
-.welcome-card textarea {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text);
-  padding: 8px 10px;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  resize: vertical;
-}
-
-.welcome-card textarea:focus { outline: none; border-color: var(--accent); }
-
-.welcome-buttons { display: flex; gap: 8px; }
-
-.welcome-buttons button {
-  border: 1px solid var(--border);
-  background: var(--bg2);
-  color: var(--text);
-  border-radius: 8px;
-  padding: 8px 14px;
-  cursor: pointer;
-  font: inherit;
-}
-
-.welcome-buttons button:hover { border-color: var(--accent); }
-.welcome-buttons button.primary { border-color: var(--accent); color: var(--accent); }
-.welcome-buttons button:disabled { opacity: 0.5; cursor: default; }
-
-#welcomeLocalList { display: flex; flex-direction: column; gap: 6px; }
-.welcome-foot { color: var(--muted); font-size: 12px; }
 
 /* ── Тосты и модалки (свои уведомления вместо alert/confirm/prompt) ── */
 #toasts {

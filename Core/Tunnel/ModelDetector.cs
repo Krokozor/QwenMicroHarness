@@ -19,7 +19,9 @@ public static class ModelDetector
     [
         (1234, "LM Studio"),
         (8001, "llama.cpp"),
-        (8080, "llama.cpp"),
+        (8080, "llama.cpp / PolyStrata / basalt"),
+        (9931, "llama.cpp"),   // дефолтный порт llama-server
+        (8003, "seppia"),
         (8000, "vLLM"),
         (11434, "Ollama"),
     ];

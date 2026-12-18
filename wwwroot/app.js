@@ -1,4 +1,4 @@
-/* QwenMicroHarness UI: чат (SSE-стрим), console (PTY), настройки, туннель. */
+/* QwenMicroHarness UI: чат (SSE-стрим), console (PTY), «Обмен» (где ЛЛМ + конфиг в обе стороны + туннель), настройки. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -9,10 +9,21 @@ let streamBubble = null;   // текущий стримящийся assistant-б
 let streamReasoning = null;
 const toolCards = new Map(); // id вызова → DOM-карточка
 let pendingAttachments = []; // загруженные, но ещё не отправленные вложения
+let lastState = null;
+let shareInfo = null;
+let detecting = false;
+let shareReadyNotified = false; // чтобы «Конфиг готов» не задвоился
 
 // ── Уведомления и подтверждения (свои, вместо нативных alert/confirm/prompt) ──────────
 
+const _toastSeen = new Map();
 function toast(message, kind = "info") {
+    // Дедуп: одинаковые сообщения не спамим стопкой (иначе flood при ошибках туннеля).
+    const now = Date.now();
+    const last = _toastSeen.get(message);
+    if (last && now - last < 5000) return;
+    _toastSeen.set(message, now);
+
     let box = $("toasts");
     if (!box) {
         box = document.createElement("div");
@@ -138,6 +149,10 @@ function handleEvent(type, data) {
             break;
         case "tool_start":
             addToolCard(data.id, data.name, data.arguments);
+            // Текущий текстовый отрезок хода закончился (модель перешла к тулзе).
+            // Сбрасываем стрим — следующий контент/размышления нового хода встанут
+            // в НОВЫЙ баббл под карточкой, а не допишутся в старый сверху.
+            resetStream();
             break;
         case "tool_end":
             finishToolCard(data.id, data.result);
@@ -151,10 +166,9 @@ function handleEvent(type, data) {
             reloadHistory();
             break;
         case "tunnel":
-            renderTunnel(data);
-            break;
         case "share":
-            refreshShare().catch(() => { });
+            // Статусы туннелей — обновляем чипы и открытое окно «Обмен».
+            refreshState().catch(() => { });
             break;
         case "history_cleared":
             $("messages").innerHTML = "";
@@ -305,7 +319,6 @@ async function send() {
     const input = $("input");
     const text = input.value.trim();
     if ((!text && pendingAttachments.length === 0) || running) return;
-    $("welcomeCard")?.remove();
     input.value = "";
 
     // Вложения анонсим в тексте — агент читает файлы через read_file.
@@ -333,6 +346,7 @@ async function send() {
 let selectedSession = null;
 let consoleCursor = 0;
 let consoleTimer = null;
+let lastSeenNewestId = null; // id самой свежей сессии на прошлом опросе (для авто-следования)
 
 function startConsolePolling() {
     if (consoleTimer) return;
@@ -343,16 +357,29 @@ function startConsolePolling() {
 async function pollConsole() {
     try {
         const sessions = await api("/api/console/sessions");
-        renderSessionList(sessions);
-        if (selectedSession === null && sessions.length > 0) {
-            // Автовыбор самой свежей сессии, чтобы консоль не была пустой.
-            selectedSession = sessions[sessions.length - 1].id;
+        const newest = sessions.length > 0 ? sessions[sessions.length - 1].id : null;
+
+        // Авто-следование: как только появилась новая сессия — прыгаем на неё,
+        // чтобы консоль показывала «последнюю которая была вызвана». Ручной выбор
+        // (клик по пилюле) держим, пока не приедет новая сессия.
+        if (newest !== null && newest !== lastSeenNewestId) {
+            lastSeenNewestId = newest;
+            selectedSession = newest;
             consoleCursor = 0;
             $("consoleOutput").textContent = "";
         }
+
         if (selectedSession !== null && !sessions.some((s) => s.id === selectedSession)) {
             selectedSession = null; // сессию снесли
         }
+        if (selectedSession === null && newest !== null) {
+            selectedSession = newest;
+            consoleCursor = 0;
+            $("consoleOutput").textContent = "";
+        }
+
+        renderSessionList(sessions);
+
         if (selectedSession !== null) {
             const output = await api(`/api/console/sessions/${selectedSession}/output?from=${consoleCursor}`);
             if (output.text) {
@@ -369,7 +396,9 @@ async function pollConsole() {
 function renderSessionList(sessions) {
     const list = $("sessionList");
     $("sessionCount").textContent = sessions.length ? `${sessions.length} сессий` : "";
-    const signature = sessions.map((s) => `${s.id}:${s.running}:${s.exitCode}`).join("|");
+    // selectedSession в signature: когда авто-следование переключает активную сессию,
+    // пилюли должны перерисоваться (иначе signature не меняется и класс active устаревает).
+    const signature = selectedSession + ":" + sessions.map((s) => `${s.id}:${s.running}:${s.exitCode}`).join("|");
     if (list.dataset.signature === signature) return;
     list.dataset.signature = signature;
     list.innerHTML = "";
@@ -411,52 +440,63 @@ function selectSession(id) {
     pollConsole();
 }
 
-// ── Настройки ────────────────────────────────────────────────────────────────────────
+// ── «Обмен»: где ЛЛМ + конфиг (в обе стороны через одно поле) + туннель ───────────────
 
-async function openSettings() {
-    const state = await api("/api/state");
-    $("setBaseUrl").value = state.llm.baseUrl || "";
-    $("setApiKey").value = state.llm.apiKey || "";
-    $("setModel").value = state.llm.model || "";
-    $("setTemp").value = state.llm.temperature;
-    $("setTokens").value = state.llm.maxTokens;
-    $("setWorkDir").value = state.workDir || "";
-    $("setPassword").value = "";
-    $("setCloudflared").value = state.tunnel.cloudflaredPath || "";
-    $("portLabel").textContent = `${state.server.bind}:${state.server.port}`;
-    $("settingsOverlay").hidden = false;
+function openExchange() {
+    $("exchangeOverlay").hidden = false;
+    refreshState().catch((error) => toast(error.message, "error"));
 }
 
-async function saveSettings() {
-    const server = lastState?.server || { port: 5077, bind: "localhost" };
-    const body = {
-        llm: {
-            baseUrl: $("setBaseUrl").value.trim(),
-            apiKey: $("setApiKey").value,
-            model: $("setModel").value.trim(),
-            temperature: parseFloat($("setTemp").value) || 0.6,
-            maxTokens: parseInt($("setTokens").value, 10) || 4096,
-        },
-        server: {
-            port: server.port,
-            bindAddress: server.bind,
-        },
-        tunnel: { cloudflaredPath: $("setCloudflared").value.trim() },
-        workDir: $("setWorkDir").value.trim(),
-    };
-    const password = $("setPassword").value;
-    if (password) body.server.password = password; // пусто = не менять
-    await api("/api/settings", { method: "POST", json: body });
-    $("settingsOverlay").hidden = true;
-    await refreshState();
-    if (lastState?.llm?.baseUrl) {
-        $("welcomeCard")?.remove(); // ручная настройка закрыла первый запуск
+function closeExchange() {
+    $("exchangeOverlay").hidden = true;
+}
+
+function renderExchange(state) {
+    // Где ЛЛМ.
+    const llmStatus = $("exLlmStatus");
+    if (state.llm.baseUrl) {
+        let host = state.llm.baseUrl;
+        try { host = new URL(state.llm.baseUrl).host; } catch { /* как есть */ }
+        llmStatus.textContent = `LLM: ${host}` + (state.llm.model ? ` · ${state.llm.model}` : "");
+        llmStatus.className = "ex-status";
+    } else {
+        llmStatus.textContent = "LLM не подключён — вставь конфиг от друга или сделай свой.";
+        llmStatus.className = "ex-status muted";
+    }
+
+    // «Дать модель другу»: состояние модель-туннеля + готовый конфиг в своём поле.
+    const share = state.share;
+    const shareState = $("exShareState");
+    const providerName = share?.provider ? ` · ${providerLabel(share.provider)}` : "";
+    switch (share?.state) {
+        case "Running": shareState.textContent = `модель-туннель: вкл${providerName} (порт ${share.port})`; break;
+        case "Starting": case "Downloading": shareState.textContent = "модель-туннель: запускается…"; break;
+        case "Failed": shareState.textContent = "модель-туннель: ошибка"; break;
+        default: shareState.textContent = "модель-туннель: выкл";
+    }
+
+    // Кнопки провайдеров: зелёным горит тот, чей туннель сейчас поднят.
+    document.querySelectorAll(".provider-btn").forEach((btn) => {
+        btn.classList.toggle("active", share?.state === "Running" && share.provider === btn.dataset.provider);
+    });
+
+    $("exShareStop").hidden = share?.state !== "Running";
+    // Копировать можно только когда мост реально поднят, а не «в процессе».
+    $("btnExCopy").disabled = share?.state !== "Running";
+    if (share?.state === "Running" && share.bundle) {
+        $("exShareBundle").value = share.bundle;
+        if (!shareReadyNotified) {
+            shareReadyNotified = true;
+            toast("Конфиг готов — копируй и отправляй другу.", "ok");
+        }
+    } else {
+        // Мост не активен — не оставляем протухший конфиг в поле.
+        $("exShareBundle").value = "";
+        shareReadyNotified = false;
     }
 }
 
 // ── Статус-бар ───────────────────────────────────────────────────────────────────────
-
-let lastState = null;
 
 async function refreshState() {
     lastState = await api("/api/state");
@@ -474,303 +514,251 @@ function renderState(state) {
         llmChip.textContent = "LLM: не настроен";
         llmChip.className = "chip warn";
     }
-    renderTunnel(state.tunnel);
+
+    const uiTunnel = $("btnUiTunnel");
+    const tunnelLink = $("tunnelLink");
+    switch (state.tunnel.state) {
+        case "Running":
+            uiTunnel.textContent = "🌐 туннель: вкл";
+            uiTunnel.className = "chip ok";
+            tunnelLink.hidden = false;
+            tunnelLink.textContent = "🔗 " + state.tunnel.url;
+            tunnelLink.href = state.tunnel.url;
+            break;
+        case "Starting":
+        case "Downloading":
+            uiTunnel.textContent = "🌐 туннель: …";
+            uiTunnel.className = "chip warn";
+            tunnelLink.hidden = true;
+            break;
+        case "Failed":
+            uiTunnel.textContent = "🌐 туннель: ошибка";
+            uiTunnel.className = "chip err";
+            tunnelLink.hidden = true;
+            break;
+        default:
+            uiTunnel.textContent = "🌐 туннель: выкл";
+            uiTunnel.className = "chip";
+            tunnelLink.hidden = true;
+    }
+
     shareInfo = state.share;
-    renderShareChip(state.share);
     if ($("effortSelect") && state.llm.reasoningEffort) {
         $("effortSelect").value = state.llm.reasoningEffort;
     }
     setRunning(state.agentRunning);
+
+    if (!$("exchangeOverlay").hidden) renderExchange(state);
 }
 
-function renderTunnel(tunnel) {
-    const chip = $("tunnelChip");
-    const link = $("tunnelLink");
-    const button = $("btnTunnel");
-    switch (tunnel.state) {
-        case "Running":
-            chip.textContent = "туннель: вкл";
-            chip.className = "chip ok";
-            link.hidden = false;
-            link.textContent = "🔗 " + tunnel.url;
-            link.href = tunnel.url;
-            button.textContent = "■ стоп";
-            break;
-        case "Starting":
-            chip.textContent = "туннель: запускается…";
-            chip.className = "chip warn";
-            link.hidden = true;
-            button.textContent = "…";
-            break;
-        case "Downloading":
-            chip.textContent = "туннель: качаю cloudflared…";
-            chip.className = "chip warn";
-            link.hidden = true;
-            button.textContent = "…";
-            break;
-        case "Failed":
-            chip.textContent = "туннель: ошибка";
-            chip.className = "chip err";
-            chip.title = tunnel.error || "";
-            link.hidden = true;
-            button.textContent = "▶ туннель";
-            break;
-        default:
-            chip.textContent = "туннель: выкл";
-            chip.className = "chip";
-            chip.title = "";
-            link.hidden = true;
-            button.textContent = "▶ туннель";
-    }
-}
+// ── «Обмен»: конфиг в обе стороны ────────────────────────────────────────────────────
 
-// ── Welcome-карточка (гость при первом запуске: вставь бандл или найди локальную модель) ──
-
-function renderWelcomeCard() {
-    if ($("welcomeCard")) return;
-
-    const card = document.createElement("div");
-    card.className = "welcome-card";
-    card.id = "welcomeCard";
-
-    const title = document.createElement("div");
-    title.className = "welcome-title";
-    title.textContent = "Позови Квена на помощь";
-
-    const sub = document.createElement("div");
-    sub.className = "welcome-sub";
-    sub.textContent = "Вставь настройки от друга — ссылку или конфиг, который он прислал:";
-
-    const input = document.createElement("textarea");
-    input.id = "welcomeInput";
-    input.rows = 3;
-    input.placeholder = "https://xxx.trycloudflare.com/v1";
-
-    const buttons = document.createElement("div");
-    buttons.className = "welcome-buttons";
-
-    const connectButton = document.createElement("button");
-    connectButton.id = "btnWelcomeConnect";
-    connectButton.className = "primary";
-    connectButton.textContent = "Подключиться";
-    connectButton.onclick = connectPasted;
-
-    const localButton = document.createElement("button");
-    localButton.id = "btnWelcomeLocal";
-    localButton.textContent = "Найти локальную модель";
-    localButton.onclick = findLocalModel;
-
-    buttons.append(connectButton, localButton);
-
-    const status = document.createElement("div");
-    status.id = "welcomeStatus";
-    status.className = "muted";
-
-    const localList = document.createElement("div");
-    localList.id = "welcomeLocalList";
-
-    const foot = document.createElement("div");
-    foot.className = "welcome-foot";
-    foot.textContent = "Ручная настройка — ⚙ в шапке.";
-
-    card.append(title, sub, input, buttons, status, localList, foot);
-    $("messages").appendChild(card);
-
-    input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            connectPasted();
-        }
-    });
-    scrollChat();
-}
-
+// «Вот тебе конфиг» — читаем то, что в поле, и подключаемся.
 async function connectPasted() {
-    const input = $("welcomeInput");
-    const text = input.value.trim();
-    if (!text) return;
+    const text = $("exBundle").value.trim();
+    if (!text) {
+        toast("Вставь конфиг от друга — или нажми «Сделать конфиг».", "warn");
+        return;
+    }
 
-    const status = $("welcomeStatus");
-    const button = $("btnWelcomeConnect");
-    status.textContent = "Подключаемся…";
+    const button = $("btnExConnect");
     button.disabled = true;
     try {
         const result = await api("/api/connect", { method: "POST", json: { text } });
         if (result.ok) {
-            $("welcomeCard")?.remove();
-            addNote("✓ Квен подключён" + (result.model ? ": " + result.model : "") + ". Пиши, что нужно сделать.");
+            closeExchange();
+            toast("✓ Квен подключён" + (result.model ? ": " + result.model : "") + ". Пиши, что нужно сделать.", "ok");
             await refreshState();
         } else {
-            status.textContent = "⚠ " + (result.error || "Не получилось подключиться");
+            toast(result.error || "Не получилось подключиться", "error");
         }
     } catch (error) {
-        status.textContent = "⚠ " + error.message;
+        toast(error.message, "error");
     } finally {
         button.disabled = false;
     }
 }
 
-async function findLocalModel() {
-    const status = $("welcomeStatus");
-    const list = $("welcomeLocalList");
-    status.textContent = "Ищем локальные модели…";
-    list.innerHTML = "";
-    try {
-        const result = await api("/api/share/detect", { method: "POST" });
-        const candidates = result.candidates || [];
-        if (candidates.length === 0) {
-            status.textContent = "Локальных моделей не нашли — вставь настройки от друга или укажи порт вручную в ⚙.";
-            return;
-        }
+// ── «Дать модель другу»: кнопки провайдеров туннеля ──────────────────────────────────
+// Нажатие на провайдера поднимает туннель к указанному порту (гася прошлый, любой).
+// Пока идёт попытка — интерфейс заблокирован; туннель поднялся — конфиг в поле,
+// кнопка провайдера зеленеет.
 
-        status.textContent = "";
-        for (const candidate of candidates) {
-            const button = document.createElement("button");
-            button.className = "candidate";
-            button.textContent = `Порт ${candidate.port} · ${candidate.flavor}` +
-                (candidate.model ? ` · ${candidate.model}` : "");
-            button.onclick = () => connectLocal(candidate.port, candidate.model);
-            list.appendChild(button);
+let providerAttempt = false;      // защита от двойного клика
+let lastDetectedPort = null;      // порт последней найденной модели (фолбэк, если поле пустое)
+let lastDetectedModel = null;
+
+const PROVIDER_LABELS = { cloudflare: "Cloudflare", serveo: "Serveo" };
+function providerLabel(provider) { return PROVIDER_LABELS[provider] || provider; }
+
+function setProvidersBlocked(blocked) {
+    document.querySelectorAll(".provider-btn").forEach((btn) => { btn.disabled = blocked; });
+    $("btnDetectGive").disabled = blocked;
+    $("exSharePort").disabled = blocked;
+}
+
+// Ждём, пока туннель поднимется (Running) или упадёт (Failed); опрашиваем state,
+// чтобы не зависеть от того, дойдёт ли SSE-событие.
+async function waitForShareState(maxSeconds) {
+    for (let i = 0; i < maxSeconds; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const st = await api("/api/state");
+        lastState = st;
+        renderState(st);
+        if (st.share?.state === "Running") return "Running";
+        if (st.share?.state === "Failed") return "Failed";
+    }
+    return "Timeout";
+}
+
+async function startProvider(provider) {
+    if (providerAttempt) return;
+
+    // Порт: из поля, иначе — порт последней найденной модели.
+    let port = parsePort($("exSharePort").value.trim());
+    if (!port && lastDetectedPort) port = lastDetectedPort;
+    if (!port || port < 1 || port > 65535) {
+        toast("Сначала укажи порт (или найди локальную модель).", "warn");
+        return;
+    }
+    const model = lastDetectedModel;
+
+    providerAttempt = true;
+    setProvidersBlocked(true);
+    $("exProviderStatus").textContent = `Подключаюсь через ${providerLabel(provider)}…`;
+
+    try {
+        await api("/api/share/start", { method: "POST", json: { port, model: model || null, provider } });
+        const result = await waitForShareState(45);
+        if (result === "Running") {
+            $("exProviderStatus").textContent = "";
+            toast("✓ Туннель поднят — конфиг готов, копируй и отправляй другу.", "ok");
+        } else if (result === "Failed") {
+            const err = lastState?.share?.error;
+            $("exProviderStatus").textContent = "Ошибка — попробуй другого провайдера.";
+            toast("Туннель не поднялся: " + (err || "неизвестная ошибка"), "error");
+        } else {
+            $("exProviderStatus").textContent = "Не дождались ответа — попробуй ещё раз.";
+            toast("Туннель не поднялся за отведённое время.", "warn");
         }
     } catch (error) {
-        status.textContent = "⚠ " + error.message;
+        $("exProviderStatus").textContent = "Ошибка.";
+        toast("Не удалось поднять туннель: " + error.message, "error");
+    } finally {
+        providerAttempt = false;
+        setProvidersBlocked(false);
+        await refreshState();
     }
+}
+
+// «Скопировать» — забираем то, что в поле (свой конфиг или чужой).
+async function copyBundle() {
+    const textarea = $("exShareBundle");
+    if (!textarea.value.trim()) {
+        toast("Пока нечего копировать — сначала «Сделать конфиг».", "warn");
+        return;
+    }
+    textarea.select();
+    try {
+        await navigator.clipboard.writeText(textarea.value);
+    } catch {
+        document.execCommand("copy"); // старый браузер — через выделение
+    }
+    const button = $("btnExCopy");
+    button.textContent = "✓ Скопировано";
+    setTimeout(() => { button.textContent = "Скопировать конфиг"; }, 2000);
 }
 
 async function connectLocal(port, model) {
-    const status = $("welcomeStatus");
-    status.textContent = "Подключаемся…";
     try {
         const result = await api("/api/connect/local", { method: "POST", json: { port, model: model || null } });
         if (result.ok) {
-            $("welcomeCard")?.remove();
-            addNote("✓ Подключился к локальной модели" + (result.model ? ": " + result.model : "") + ".");
+            closeExchange();
+            toast("✓ Подключился к локальной модели" + (result.model ? ": " + result.model : "") + ".", "ok");
             await refreshState();
         } else {
-            status.textContent = "⚠ " + (result.error || "Не получилось подключиться");
+            toast(result.error || "Не получилось подключиться", "error");
         }
     } catch (error) {
-        status.textContent = "⚠ " + error.message;
-    }
-}
-
-// ── Поделиться моделью (хост: детект → туннель на порт → бандл конфига) ────────────────
-
-let shareInfo = null;
-let detecting = false;
-
-function renderShareChip(share) {
-    const chip = $("shareChip");
-    if (!chip) return;
-    switch (share?.state) {
-        case "Running":
-            chip.textContent = "модель: вкл";
-            chip.className = "chip ok";
-            chip.title = share.url || "";
-            break;
-        case "Starting":
-            chip.textContent = "модель: запускается…";
-            chip.className = "chip warn";
-            chip.title = "";
-            break;
-        case "Downloading":
-            chip.textContent = "модель: качаю cloudflared…";
-            chip.className = "chip warn";
-            chip.title = "";
-            break;
-        case "Failed":
-            chip.textContent = "модель: ошибка";
-            chip.className = "chip err";
-            chip.title = share.error || "";
-            break;
-        default:
-            chip.textContent = "модель: выкл";
-            chip.className = "chip";
-            chip.title = "";
-    }
-}
-
-async function refreshShare() {
-    const state = await api("/api/state");
-    shareInfo = state.share;
-    renderShareChip(shareInfo);
-    if (!$("shareOverlay").hidden) renderShareDialog(shareInfo);
-}
-
-async function openShare() {
-    $("shareOverlay").hidden = false;
-    await refreshShare();
-    const state = shareInfo?.state || "Stopped";
-    if (state === "Stopped" || state === "Failed") {
-        await runDetect();
+        toast(error.message, "error");
     }
 }
 
 async function runDetect() {
     detecting = true;
-    $("shareDetecting").hidden = false;
-    $("shareDetecting").textContent = "Ищем локальные модели…";
-    $("shareCandidates").innerHTML = "";
+    $("exDetectingLocal").hidden = false;
+    $("exDetectingLocal").textContent = "Ищем локальные модели…";
+    $("exLocalList").innerHTML = "";
+    $("exGiveList").innerHTML = "";
     try {
         const result = await api("/api/share/detect", { method: "POST" });
         renderCandidates(result.candidates || []);
     } catch (error) {
-        $("shareDetecting").textContent = "Не получилось проверить порты: " + error.message;
+        $("exDetectingLocal").textContent = "Не получилось проверить порты: " + error.message;
     } finally {
         detecting = false;
-        renderShareDialog(shareInfo);
     }
 }
 
 function renderCandidates(candidates) {
-    const box = $("shareCandidates");
-    box.innerHTML = "";
+    const local = $("exLocalList");
+    const give = $("exGiveList");
+    local.innerHTML = "";
+    give.innerHTML = "";
     if (candidates.length === 0) {
         const note = document.createElement("p");
         note.className = "muted";
-        note.textContent = "Локальных моделей не нашли — укажи порт вручную ниже.";
-        box.appendChild(note);
+        note.textContent = "Локальных моделей не нашли — укажи порт вручную.";
+        local.appendChild(note);
         return;
     }
+    // Фолбэк для кнопок провайдеров: порт/модель первой найденной модели.
+    lastDetectedPort = candidates[0].port;
+    lastDetectedModel = candidates[0].model;
     for (const candidate of candidates) {
-        const button = document.createElement("button");
-        button.className = "candidate";
-        button.textContent = `Порт ${candidate.port} · ${candidate.flavor}` +
+        const label = `Порт ${candidate.port} · ${candidate.flavor}` +
             (candidate.model ? ` · ${candidate.model}` : "");
-        button.onclick = () => startShare(candidate.port, candidate.model);
-        box.appendChild(button);
+
+        // Вкладка «Локальная модель»: подключиться (ничего не туннелируется).
+        const localRow = document.createElement("div");
+        localRow.className = "candidate found";
+        const lLabel = document.createElement("span");
+        lLabel.textContent = label;
+        const lBtn = document.createElement("button");
+        lBtn.textContent = "Подключиться";
+        lBtn.onclick = () => connectLocal(candidate.port, candidate.model);
+        localRow.append(lLabel, lBtn);
+        local.appendChild(localRow);
+
+        // Вкладка «Дать модель другу»: выбрать порт — туннель поднимет кнопка провайдера.
+        const giveRow = document.createElement("div");
+        giveRow.className = "candidate found";
+        const gLabel = document.createElement("span");
+        gLabel.textContent = label;
+        const gBtn = document.createElement("button");
+        gBtn.textContent = "Использовать порт";
+        gBtn.onclick = () => {
+            $("exSharePort").value = candidate.port;
+            lastDetectedPort = candidate.port;
+            lastDetectedModel = candidate.model;
+        };
+        giveRow.append(gLabel, gBtn);
+        give.appendChild(giveRow);
     }
 }
 
-function renderShareDialog(share) {
-    const state = share?.state || "Stopped";
-    const running = state === "Running";
-    const starting = state === "Starting" || state === "Downloading";
+// ── «Обмен»: туннель на интерфейс ────────────────────────────────────────────────────
 
-    $("shareRunning").hidden = !running;
-    $("shareManual").hidden = running || starting;
-    $("shareDetecting").hidden = !(starting || detecting);
-    $("shareCandidates").hidden = running || starting;
-
-    if (starting) {
-        $("shareDetecting").textContent = state === "Downloading"
-            ? "Скачиваем cloudflared…"
-            : "Запускаем туннель…";
-    }
-    if (running) {
-        $("shareUrlLink").textContent = "🔗 " + share.url;
-        $("shareUrlLink").href = share.url;
-        $("shareBundle").value = share.bundle || "";
-    }
-}
-
-async function startShare(port, model) {
+async function toggleUiTunnel() {
     try {
-        shareInfo = await api("/api/share/start", { method: "POST", json: { port, model: model || null } });
-        renderShareChip(shareInfo);
-        renderShareDialog(shareInfo);
+        if (lastState && lastState.tunnel.state === "Running") {
+            await api("/api/tunnel/stop", { method: "POST" });
+        } else {
+            await api("/api/tunnel/start", { method: "POST" });
+        }
+        await refreshState();
     } catch (error) {
-        toast("Не удалось поделиться моделью: " + error.message, "error");
+        toast("Туннель: " + error.message, "error");
     }
 }
 
@@ -786,54 +774,87 @@ function parsePort(raw) {
     }
 }
 
-$("btnShare").onclick = () => openShare().catch((error) => toast(error.message, "error"));
-$("btnShareClose").onclick = () => { $("shareOverlay").hidden = true; };
+// ── Настройки ────────────────────────────────────────────────────────────────────────
 
-$("btnShareStart").onclick = async () => {
-    const port = parsePort($("sharePortInput").value.trim());
-    if (!port || port < 1 || port > 65535) {
-        toast("Укажи порт числом (например 8001) или полный URL сервера.", "warn");
-        return;
-    }
+async function openSettings() {
+    const state = await api("/api/state");
+    $("setApiKey").value = state.llm.apiKey || "";
+    $("setModel").value = state.llm.model || "";
+    $("setTemp").value = state.llm.temperature;
+    $("setTokens").value = state.llm.maxTokens;
+    $("setWorkDir").value = state.workDir || "";
+    $("setPassword").value = "";
+    $("setCloudflared").value = state.tunnel.cloudflaredPath || "";
+    $("setSystemPrompt").value = state.systemPrompt || "";
+    $("portLabel").textContent = `${state.server.bind}:${state.server.port}`;
+    $("settingsOverlay").hidden = false;
+}
 
-    // Мягкая проверка: если на порту никто не ответил — спросим, туннелировать ли всё равно.
-    let model = null;
-    try {
-        const probe = await api("/api/share/probe", { method: "POST", json: { port } });
-        model = probe.model;
-        if (!probe.found &&
-            !(await ask({ message: `На порту ${port} никто не ответил. Всё равно туннелировать?`, okLabel: "Туннелировать" }))) {
-            return;
-        }
-    } catch { /* не проверили — даём туннелировать */ }
+async function saveSettings() {
+    const server = lastState?.server || { port: 5077, bind: "localhost" };
+    const body = {
+        llm: {
+            apiKey: $("setApiKey").value,
+            model: $("setModel").value.trim(),
+            temperature: parseFloat($("setTemp").value) || 0.6,
+            maxTokens: parseInt($("setTokens").value, 10) || 4096,
+        },
+        server: {
+            port: server.port,
+            bindAddress: server.bind,
+        },
+        tunnel: { cloudflaredPath: $("setCloudflared").value.trim() },
+        workDir: $("setWorkDir").value.trim(),
+        systemPrompt: $("setSystemPrompt").value, // пусто = вернуться к встроенному промпту
+    };
+    const password = $("setPassword").value;
+    if (password) body.server.password = password; // пусто = не менять
+    await api("/api/settings", { method: "POST", json: body });
+    $("settingsOverlay").hidden = true;
+    await refreshState();
+}
 
-    await startShare(port, model);
-};
+// ── Инициализация ────────────────────────────────────────────────────────────────────
 
-$("btnShareStop").onclick = async () => {
+$("btnExchange").onclick = openExchange;
+$("llmChip").onclick = openExchange;
+$("btnUiTunnel").onclick = toggleUiTunnel;
+$("btnExClose").onclick = closeExchange;
+$("btnExConnect").onclick = connectPasted;
+$("btnExCopy").onclick = copyBundle;
+$("btnDetectLocal").onclick = () => runDetect().catch((error) => toast(error.message, "error"));
+$("btnDetectGive").onclick = () => runDetect().catch((error) => toast(error.message, "error"));
+
+// Кнопки провайдеров туннеля: нажатие поднимает туннель этим провайдером
+// (гася прошлый) и блокирует интерфейс до результата.
+document.querySelectorAll(".provider-btn").forEach((btn) => {
+    btn.onclick = () => startProvider(btn.dataset.provider).catch((error) => toast(error.message, "error"));
+});
+
+// Три вкладки: локальная / модель друга / дать модель другу.
+document.querySelectorAll(".ex-tab").forEach((tab) => {
+    tab.onclick = () => {
+        document.querySelectorAll(".ex-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        $("exPaneLocal").hidden = tab.dataset.tab !== "local";
+        $("exPaneFriend").hidden = tab.dataset.tab !== "friend";
+        $("exPaneGive").hidden = tab.dataset.tab !== "give";
+    };
+});
+$("exShareStop").onclick = async () => {
     try {
         await api("/api/share/stop", { method: "POST" });
-        await refreshShare();
-        await runDetect();
+        await refreshState();
     } catch (error) {
         toast("Туннель: " + error.message, "error");
     }
 };
 
-$("btnCopyBundle").onclick = async () => {
-    const textarea = $("shareBundle");
-    textarea.select();
-    try {
-        await navigator.clipboard.writeText(textarea.value);
-    } catch {
-        document.execCommand("copy"); // старый браузер — через выделение
-    }
-    const button = $("btnCopyBundle");
-    button.textContent = "✓ Скопировано";
-    setTimeout(() => { button.textContent = "Скопировать конфиг"; }, 2000);
-};
-
-// ── Инициализация ────────────────────────────────────────────────────────────────────
+// Esc — закрыть верхнее окно (обмен, настройки).
+document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!$("exchangeOverlay").hidden) closeExchange();
+    else if (!$("settingsOverlay").hidden) $("settingsOverlay").hidden = true;
+});
 
 $("btnSend").onclick = send;
 $("btnStop").onclick = () => api("/api/stop", { method: "POST" });
@@ -894,6 +915,7 @@ function renderAttachChips() {
 // «Продолжить» (▶): ход по текущей истории без нового сообщения.
 $("btnContinue").onclick = async () => {
     setRunning(true);
+    resetStream(); // новый ход — новый баббл, а не дописьма в старый
     try {
         await api("/api/continue", { method: "POST" });
     } catch (error) {
@@ -917,26 +939,12 @@ async function clearChat() {
 }
 $("btnResetChat").onclick = clearChat;
 $("btnClearChat").onclick = clearChat;
-$("btnTunnel").onclick = async () => {
-    try {
-        if (lastState && lastState.tunnel.state === "Running") {
-            await api("/api/tunnel/stop", { method: "POST" });
-        } else {
-            await api("/api/tunnel/start", { method: "POST" });
-        }
-        await refreshState();
-    } catch (error) {
-        toast("Туннель: " + error.message, "error");
-    }
-};
 
 (async function init() {
     try {
         await refreshState();
         await reloadHistory();
-        if (!lastState?.llm?.baseUrl) {
-            renderWelcomeCard();
-        }
+        if (!lastState?.llm?.baseUrl) openExchange(); // первый запуск: сразу показываем «Обмен»
         connectEvents();
         startConsolePolling();
         // Периодически обновляем статус (туннель мог упасть).

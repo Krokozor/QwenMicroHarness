@@ -4,15 +4,6 @@ using QwenMicroHarness.Core;
 
 namespace QwenMicroHarness.Core.Tunnel;
 
-public enum TunnelState
-{
-    Stopped,
-    Starting,
-    Downloading,
-    Running,
-    Failed,
-}
-
 /// <summary>
 /// Встроенный Cloudflare quick tunnel: cloudflared tunnel --url http://127.0.0.1:&lt;port&gt;.
 /// Даёт публичную ссылку вида https://xxx.trycloudflare.com на любой локальный порт:
@@ -24,40 +15,59 @@ public enum TunnelState
 /// так что разданная папка «работает из коробки» даже без cloudflared внутри.
 /// URL парсится из stderr cloudflared (там он появляется через ~2-5 секунд).
 /// </summary>
-public sealed partial class CloudflareTunnel : IDisposable
+public sealed partial class CloudflareTunnel : ProcessTunnel
 {
     private const string CloudflaredDownloadUrl =
         "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe";
 
-    private readonly EventHub _hub;
-    private readonly string _eventType;
     private readonly string _dataDir;
-    private readonly object _gate = new();
-    private Process? _process;
-    private TunnelState _state = TunnelState.Stopped;
-    private string? _url;
-    private string? _error;
+    private string? _configuredPath;
 
     public CloudflareTunnel(EventHub hub, string eventType, string dataDir)
+        : base(hub, eventType)
     {
-        _hub = hub;
-        _eventType = eventType;
         _dataDir = dataDir;
     }
 
-    public TunnelState State
+    /// <summary>Совместимая точка входа: путь к cloudflared + порт.</summary>
+    public Task StartAsync(string? configuredPath, int port, CancellationToken cancellationToken = default)
     {
-        get { lock (_gate) return _state; }
+        _configuredPath = configuredPath;
+        return StartAsync(port, cancellationToken);
     }
 
-    public string? Url
+    protected override string Describe() => "cloudflared";
+
+    protected override async Task<string> ResolveExecutableAsync(CancellationToken cancellationToken)
     {
-        get { lock (_gate) return _url; }
+        var exe = FindCloudflared(_configuredPath);
+        if (exe is null)
+        {
+            SetState(TunnelState.Downloading);
+            exe = await DownloadCloudflaredAsync(cancellationToken);
+        }
+
+        return exe;
     }
 
-    public string? Error
+    protected override ProcessStartInfo BuildStartInfo(string executable, int port) => new()
     {
-        get { lock (_gate) return _error; }
+        FileName = executable,
+        Arguments = $"tunnel --url http://127.0.0.1:{port} --no-autoupdate",
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        CreateNoWindow = true,
+        WorkingDirectory = Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory,
+    };
+
+    [GeneratedRegex(@"https://[a-zA-Z0-9-]+\.trycloudflare\.com")]
+    private static partial Regex UrlRegex();
+
+    protected override string? ExtractUrl(string line)
+    {
+        var match = UrlRegex().Match(line);
+        return match.Success ? match.Value : null;
     }
 
     /// <summary>Найти cloudflared: настройка → папка exe → ./cloudflared → PATH.</summary>
@@ -113,68 +123,6 @@ public sealed partial class CloudflareTunnel : IDisposable
         }
 
         return null;
-    }
-
-    [GeneratedRegex(@"https://[a-zA-Z0-9-]+\.trycloudflare\.com")]
-    private static partial Regex UrlRegex();
-
-    public async Task StartAsync(string? configuredPath, int port, CancellationToken cancellationToken = default)
-    {
-        lock (_gate)
-        {
-            if (_state is TunnelState.Starting or TunnelState.Downloading or TunnelState.Running)
-            {
-                return; // уже работает
-            }
-
-            _error = null;
-            _url = null;
-        }
-
-        var exe = FindCloudflared(configuredPath);
-        if (exe is null)
-        {
-            SetState(TunnelState.Downloading);
-            exe = await DownloadCloudflaredAsync(cancellationToken);
-        }
-
-        lock (_gate)
-        {
-            _state = TunnelState.Starting;
-            Publish();
-        }
-
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = exe,
-                Arguments = $"tunnel --url http://127.0.0.1:{port} --no-autoupdate",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory,
-            };
-            var process = Process.Start(psi)
-                            ?? throw new InvalidOperationException("Process.Start вернул null");
-            lock (_gate)
-            {
-                _process = process;
-            }
-        }
-        catch (Exception ex)
-        {
-            SetState(TunnelState.Failed, $"не удалось запустить cloudflared: {ex.Message}");
-            throw;
-        }
-
-        _process.OutputDataReceived += (_, e) => { if (e.Data is not null) OnLine(e.Data); };
-        _process.ErrorDataReceived += (_, e) => { if (e.Data is not null) OnLine(e.Data); };
-        _process.BeginOutputReadLine();
-        _process.BeginErrorReadLine();
-        _process.EnableRaisingEvents = true;
-        _process.Exited += (_, _) => OnExited();
     }
 
     /// <summary>Скачать cloudflared.exe рядом с харнессом (папкаexe → data/).</summary>
@@ -240,101 +188,4 @@ public sealed partial class CloudflareTunnel : IDisposable
 
         return _dataDir;
     }
-
-    public void Stop()
-    {
-        Process? process;
-        lock (_gate)
-        {
-            process = _process;
-            _process = null;
-            _state = TunnelState.Stopped;
-            _url = null;
-            _error = null;
-            Publish();
-        }
-
-        if (process is not null)
-        {
-            TryKill(process);
-        }
-    }
-
-    private void OnLine(string line)
-    {
-        string? url = null;
-        lock (_gate)
-        {
-            if (_state != TunnelState.Starting && _state != TunnelState.Running)
-            {
-                return;
-            }
-
-            var match = UrlRegex().Match(line);
-            if (match.Success && _url != match.Value)
-            {
-                _url = match.Value;
-                _state = TunnelState.Running;
-                url = _url;
-            }
-        }
-
-        if (url is not null)
-        {
-            Publish();
-        }
-    }
-
-    private void OnExited()
-    {
-        lock (_gate)
-        {
-            // Ручная остановка уже сняла состояние — не трогаем.
-            if (_state is TunnelState.Stopped)
-            {
-                return;
-            }
-
-            _state = TunnelState.Failed;
-            _error ??= "cloudflared неожиданно завершился (смотри консоль харнесса)";
-            _process = null;
-            Publish();
-        }
-    }
-
-    private void SetState(TunnelState state, string? error = null)
-    {
-        lock (_gate)
-        {
-            _state = state;
-            if (error is not null)
-            {
-                _error = error;
-            }
-
-            Publish();
-        }
-    }
-
-    private void Publish()
-    {
-        _hub.Publish(_eventType, new { state = _state.ToString(), url = _url, error = _error });
-    }
-
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch
-        {
-            // уже мёртв
-        }
-    }
-
-    public void Dispose() => Stop();
 }

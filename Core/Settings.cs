@@ -15,6 +15,13 @@ public sealed class AppSettings
 
     /// <summary>Рабочая папка агента (cwd для shell и база относительных путей). Пусто — папка запуска.</summary>
     public string WorkDir { get; set; } = "";
+
+    /// <summary>
+    /// Системный промпт агента. null — поле не присылали (сохраняем текущий);
+    /// "" — используется встроенный промпт (AgentLoop.DefaultSystemPrompt);
+    /// иначе — кастомный промпт из настройки.
+    /// </summary>
+    public string? SystemPrompt { get; set; }
 }
 
 public sealed class LlmSettings
