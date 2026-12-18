@@ -30,6 +30,9 @@ public sealed class LlmSettings
 
     public double Temperature { get; set; } = 0.6;
     public int MaxTokens { get; set; } = 4096;
+
+    /// <summary>Reasoning effort модели (шаблон qwen4): off / low / high / xhigh.</summary>
+    public string ReasoningEffort { get; set; } = "high";
 }
 
 public sealed class ServerSettings

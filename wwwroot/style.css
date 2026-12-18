@@ -239,6 +239,20 @@ main {
 
 .composer-buttons { display: flex; gap: 6px; }
 
+.effort-select {
+  background: var(--bg3);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 6px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.effort-select:hover,
+.effort-select:focus { border-color: var(--accent); outline: none; }
+
 #composer button {
   border: 1px solid var(--border);
   background: var(--bg3);

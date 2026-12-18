@@ -77,11 +77,12 @@ public sealed class AgentLoop
                     }
                 }
 
-                var (content, toolCalls) = turn.Build();
+                var (content, toolCalls, reasoning) = turn.Build();
                 _store.Add(new ChatMessage
                 {
                     Role = ChatRole.Assistant,
                     Content = content,
+                    Reasoning = string.IsNullOrWhiteSpace(reasoning) ? null : reasoning,
                     ToolCalls = toolCalls.Count > 0 ? toolCalls : null,
                 });
 
@@ -157,6 +158,7 @@ public sealed class AgentLoop
     private sealed class TurnBuilder
     {
         private readonly System.Text.StringBuilder _content = new();
+        private readonly System.Text.StringBuilder _reasoning = new();
         private readonly Dictionary<int, ToolCall> _calls = [];
 
         public void Apply(LlmDelta delta)
@@ -167,7 +169,8 @@ public sealed class AgentLoop
                     _content.Append(delta.Text);
                     break;
                 case LlmDeltaKind.Reasoning:
-                    break; // reasoning в историю не пишем (только в UI-стрим)
+                    _reasoning.Append(delta.Text); // preserve thinking: копим в историю хода
+                    break;
                 case LlmDeltaKind.ToolCallStart:
                     if (!_calls.TryGetValue(delta.ToolIndex, out var call))
                     {
@@ -196,7 +199,7 @@ public sealed class AgentLoop
             }
         }
 
-        public (string Content, List<ToolCall> Calls) Build()
+        public (string Content, List<ToolCall> Calls, string Reasoning) Build()
         {
             var calls = _calls.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToList();
             foreach (var call in calls)
@@ -212,7 +215,7 @@ public sealed class AgentLoop
                 }
             }
 
-            return (_content.ToString(), calls);
+            return (_content.ToString(), calls, _reasoning.ToString());
         }
     }
 

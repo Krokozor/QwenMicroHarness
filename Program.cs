@@ -130,6 +130,22 @@ api.MapPost("/settings", (AppSettings update) =>
     return Results.Ok(BuildStateView());
 });
 
+// Reasoning effort — отдельный лёгкий endpoint (полный /api/settings затирает поля,
+// если прислать частичный payload; здесь меняем только effort).
+api.MapPost("/effort", (EffortRequest request) =>
+{
+    var effort = (request.Effort ?? "").Trim().ToLowerInvariant();
+    if (effort is not ("off" or "low" or "high" or "xhigh"))
+    {
+        return Results.BadRequest(new { error = "Неизвестный effort. Доступно: off, low, high, xhigh." });
+    }
+
+    var current = settingsStore.Current;
+    current.Llm.ReasoningEffort = effort;
+    settingsStore.Save(current);
+    return Results.Ok(new { effort });
+});
+
 api.MapGet("/history", () => Results.Ok(chatStore.Messages));
 
 api.MapPost("/chat", (ChatRequest request) =>
@@ -438,6 +454,7 @@ object BuildStateView()
             model = settings.Llm.Model,
             temperature = settings.Llm.Temperature,
             maxTokens = settings.Llm.MaxTokens,
+            reasoningEffort = settings.Llm.ReasoningEffort,
         },
         server = new
         {
@@ -563,6 +580,8 @@ async Task<object> ApplyAndTestAsync(string url, string? key, string? model, Can
 }
 
 public sealed record ChatRequest(string Text);
+
+public sealed record EffortRequest(string? Effort);
 
 public sealed record ProbeRequest(int Port);
 

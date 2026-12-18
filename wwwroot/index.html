@@ -28,6 +28,12 @@
         <textarea id="input" rows="2"
           placeholder="Сообщение… (Enter — отправить, Shift+Enter — новая строка)"></textarea>
         <div class="composer-buttons">
+          <select id="effortSelect" class="effort-select" title="Reasoning effort — насколько глубоко модель думает">
+            <option value="off">выкл</option>
+            <option value="low">низкое</option>
+            <option value="high">высокое</option>
+            <option value="xhigh">макс</option>
+          </select>
           <button id="btnStop" class="danger" hidden title="Остановить агента">■ Стоп</button>
           <button id="btnSend" title="Отправить">➤</button>
         </div>

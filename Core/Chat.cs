@@ -31,6 +31,12 @@ public sealed class ChatMessage
 
     /// <summary>Только у tool-сообщения: id вызова, на которое это ответ.</summary>
     public string? ToolCallId { get; set; }
+
+    /// <summary>
+    /// Reasoning (thinking) ассистента. Сохраняется в истории и отправляется обратно
+    /// модели (preserve_thinking), чтобы шаблон видел прошлые размышления.
+    /// </summary>
+    public string? Reasoning { get; set; }
 }
 
 /// <summary>

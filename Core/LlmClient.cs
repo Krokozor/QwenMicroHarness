@@ -183,6 +183,18 @@ public sealed class LlmClient
             payload["model"] = llm.Model;
         }
 
+        // thinking: preserve_thinking всегда включён (шаблон qwen4); effort — из настроек.
+        // Оба — внутри chat_template_kwargs: llama.cpp игнорирует top-level
+        // enable_thinking/preserve_thinking, а шаблон читает переменные отсюда.
+        var effort = string.IsNullOrWhiteSpace(llm.ReasoningEffort)
+            ? "high"
+            : llm.ReasoningEffort.Trim().ToLowerInvariant();
+        payload["chat_template_kwargs"] = new JsonObject
+        {
+            ["preserve_thinking"] = true,
+            ["reasoning_effort"] = effort,
+        };
+
         var messagesNode = new JsonArray();
         foreach (var message in messages)
         {
@@ -225,28 +237,37 @@ public sealed class LlmClient
                 obj["content"] = message.Content;
                 break;
 
-            case ChatRole.Assistant when message.ToolCalls is { Count: > 0 }:
+            case ChatRole.Assistant:
                 if (!string.IsNullOrEmpty(message.Content))
                 {
                     obj["content"] = message.Content;
                 }
 
-                var calls = new JsonArray();
-                foreach (var call in message.ToolCalls)
+                // preserve thinking: шлём reasoning обратно, чтобы шаблон видел прошлые размышления
+                if (!string.IsNullOrEmpty(message.Reasoning))
                 {
-                    calls.Add(new JsonObject
-                    {
-                        ["id"] = call.Id,
-                        ["type"] = "function",
-                        ["function"] = new JsonObject
-                        {
-                            ["name"] = call.Name,
-                            ["arguments"] = call.Arguments,
-                        },
-                    });
+                    obj["reasoning_content"] = message.Reasoning;
                 }
 
-                obj["tool_calls"] = calls;
+                if (message.ToolCalls is { Count: > 0 })
+                {
+                    var calls = new JsonArray();
+                    foreach (var call in message.ToolCalls)
+                    {
+                        calls.Add(new JsonObject
+                        {
+                            ["id"] = call.Id,
+                            ["type"] = "function",
+                            ["function"] = new JsonObject
+                            {
+                                ["name"] = call.Name,
+                                ["arguments"] = call.Arguments,
+                            },
+                        });
+                    }
+
+                    obj["tool_calls"] = calls;
+                }
                 break;
 
             default:

@@ -264,6 +264,16 @@ async function reloadHistory() {
         if (message.role === "user") {
             addMessage("user", message.content);
         } else if (message.role === "assistant") {
+            if (message.reasoning) {
+                const details = document.createElement("details");
+                details.className = "reasoning";
+                const summary = document.createElement("summary");
+                summary.textContent = "💭 размышления";
+                const pre = document.createElement("pre");
+                pre.textContent = message.reasoning;
+                details.append(summary, pre);
+                $("messages").appendChild(details);
+            }
             if (message.content) addMessage("assistant", message.content);
             for (const call of message.toolCalls || []) {
                 addToolCard(call.id, call.name, call.arguments);
@@ -448,6 +458,9 @@ function renderState(state) {
     renderTunnel(state.tunnel);
     shareInfo = state.share;
     renderShareChip(state.share);
+    if ($("effortSelect") && state.llm.reasoningEffort) {
+        $("effortSelect").value = state.llm.reasoningEffort;
+    }
     setRunning(state.agentRunning);
 }
 
@@ -805,6 +818,14 @@ $("btnCopyBundle").onclick = async () => {
 
 $("btnSend").onclick = send;
 $("btnStop").onclick = () => api("/api/stop", { method: "POST" });
+$("effortSelect").onchange = async () => {
+    const effort = $("effortSelect").value;
+    try {
+        await api("/api/effort", { method: "POST", json: { effort } });
+    } catch (error) {
+        toast("Effort: " + error.message, "error");
+    }
+};
 $("input").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
