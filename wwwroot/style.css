@@ -14,6 +14,11 @@
 
 * { box-sizing: border-box; }
 
+/* Авторские display-правила (.chip, #shareCandidates, …) перебивают UA-правило
+   [hidden]{display:none}, из-за чего element.hidden = не скрывает элемент.
+   Делаем [hidden] безоговорочным — иначе .hidden молча не работает. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   height: 100%;
@@ -477,3 +482,80 @@ main {
 
 #welcomeLocalList { display: flex; flex-direction: column; gap: 6px; }
 .welcome-foot { color: var(--muted); font-size: 12px; }
+
+/* ── Тосты и модалки (свои уведомления вместо alert/confirm/prompt) ── */
+#toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 100;
+  max-width: 400px;
+}
+
+.toast {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  white-space: pre-wrap;
+  animation: toast-in 0.18s ease-out;
+  transition: opacity 0.3s;
+}
+
+.toast.error { border-left-color: var(--red); }
+.toast.warn { border-left-color: var(--yellow); }
+.toast.ok { border-left-color: var(--green); }
+.toast.fade { opacity: 0; }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.modal-box {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px 22px;
+  width: min(420px, 92vw);
+}
+
+.modal-msg { margin: 0 0 16px; font-size: 14px; white-space: pre-wrap; }
+
+.modal-box input {
+  display: block;
+  width: 100%;
+  margin-bottom: 16px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.modal-box input:focus { outline: none; border-color: var(--accent); }
+
+.modal-box .row.buttons { display: flex; gap: 8px; justify-content: flex-end; }
+
+.modal-box button {
+  border: 1px solid var(--border);
+  background: var(--bg3);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 7px 14px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.modal-box button:hover { border-color: var(--accent); }
+.modal-box button.primary { border-color: var(--accent); color: var(--accent); }
+.modal-box button.danger { color: var(--red); }

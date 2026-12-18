@@ -11,10 +11,11 @@ using QwenMicroHarness.Core.Tunnel;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Перечисления в JSON — строками ("user", а не 1): UI и внешние клиенты ждут имён.
+// Перечисления в JSON — строками в camelCase ("user", а не "User"): UI и внешние
+// клиенты ждут нижний регистр (reloadHistory сверяет role === "user" и т.п.).
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
-    options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+    options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
 });
 
 // ── Композиция ────────────────────────────────────────────────────────────────────────

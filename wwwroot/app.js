@@ -9,6 +9,76 @@ let streamBubble = null;   // текущий стримящийся assistant-б
 let streamReasoning = null;
 const toolCards = new Map(); // id вызова → DOM-карточка
 
+// ── Уведомления и подтверждения (свои, вместо нативных alert/confirm/prompt) ──────────
+
+function toast(message, kind = "info") {
+    let box = $("toasts");
+    if (!box) {
+        box = document.createElement("div");
+        box.id = "toasts";
+        document.body.appendChild(box);
+    }
+    const el = document.createElement("div");
+    el.className = "toast " + kind;
+    el.textContent = message;
+    box.appendChild(el);
+    setTimeout(() => {
+        el.classList.add("fade");
+        setTimeout(() => el.remove(), 350);
+    }, 4500);
+}
+
+/**
+ * Стилизованное подтверждение/ввод вместо confirm/prompt.
+ * Без поля ввода → Promise<boolean>; с полем → Promise<string|null> (null = отмена).
+ */
+function ask({ message, input = false, placeholder = "", okLabel = "OK", cancelLabel = "Отмена", danger = false }) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement("div");
+        overlay.className = "overlay";
+
+        const box = document.createElement("div");
+        box.className = "modal-box";
+
+        const msg = document.createElement("p");
+        msg.className = "modal-msg";
+        msg.textContent = message;
+        box.appendChild(msg);
+
+        let field = null;
+        if (input) {
+            field = document.createElement("input");
+            field.type = "password";
+            field.placeholder = placeholder;
+            box.appendChild(field);
+        }
+
+        const row = document.createElement("div");
+        row.className = "row buttons";
+
+        const cancel = document.createElement("button");
+        cancel.textContent = cancelLabel;
+        cancel.onclick = () => { overlay.remove(); resolve(input ? null : false); };
+
+        const ok = document.createElement("button");
+        ok.textContent = okLabel;
+        ok.className = danger ? "danger" : "primary";
+        ok.onclick = () => { overlay.remove(); resolve(input ? field.value : true); };
+
+        row.append(cancel, ok);
+        box.appendChild(row);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+
+        if (field) {
+            field.focus();
+            field.addEventListener("keydown", (e) => { if (e.key === "Enter") ok.onclick(); });
+        } else {
+            ok.focus();
+        }
+    });
+}
+
 // ── API helper ───────────────────────────────────────────────────────────────────────
 
 async function api(path, options = {}) {
@@ -22,7 +92,7 @@ async function api(path, options = {}) {
 
     const response = await fetch(path, { ...options, headers });
     if (response.status === 401) {
-        const password = prompt("Пароль доступа к харнессу:");
+        const password = await ask({ message: "Пароль доступа к харнессу:", input: true, placeholder: "пароль", okLabel: "Войти" });
         if (password === null) throw new Error("нужен пароль");
         harnessKey = password;
         sessionStorage.setItem("harnessKey", password);
@@ -668,7 +738,7 @@ async function startShare(port, model) {
         renderShareChip(shareInfo);
         renderShareDialog(shareInfo);
     } catch (error) {
-        alert("Не удалось поделиться моделью: " + error.message);
+        toast("Не удалось поделиться моделью: " + error.message, "error");
     }
 }
 
@@ -684,13 +754,13 @@ function parsePort(raw) {
     }
 }
 
-$("btnShare").onclick = () => openShare().catch((error) => alert(error.message));
+$("btnShare").onclick = () => openShare().catch((error) => toast(error.message, "error"));
 $("btnShareClose").onclick = () => { $("shareOverlay").hidden = true; };
 
 $("btnShareStart").onclick = async () => {
     const port = parsePort($("sharePortInput").value.trim());
     if (!port || port < 1 || port > 65535) {
-        alert("Укажи порт числом (например 8001) или полный URL сервера.");
+        toast("Укажи порт числом (например 8001) или полный URL сервера.", "warn");
         return;
     }
 
@@ -700,7 +770,7 @@ $("btnShareStart").onclick = async () => {
         const probe = await api("/api/share/probe", { method: "POST", json: { port } });
         model = probe.model;
         if (!probe.found &&
-            !confirm(`На порту ${port} никто не ответил. Всё равно туннелировать?`)) {
+            !(await ask({ message: `На порту ${port} никто не ответил. Всё равно туннелировать?`, okLabel: "Туннелировать" }))) {
             return;
         }
     } catch { /* не проверили — даём туннелировать */ }
@@ -714,7 +784,7 @@ $("btnShareStop").onclick = async () => {
         await refreshShare();
         await runDetect();
     } catch (error) {
-        alert("Туннель: " + error.message);
+        toast("Туннель: " + error.message, "error");
     }
 };
 
@@ -742,10 +812,10 @@ $("input").addEventListener("keydown", (event) => {
     }
 });
 $("btnSettings").onclick = openSettings;
-$("btnSaveSettings").onclick = () => saveSettings().catch((e) => alert(e.message));
+$("btnSaveSettings").onclick = () => saveSettings().catch((e) => toast(e.message, "error"));
 $("btnCloseSettings").onclick = () => { $("settingsOverlay").hidden = true; };
 $("btnResetChat").onclick = async () => {
-    if (!confirm("Сбросить историю чата?")) return;
+    if (!(await ask({ message: "Сбросить историю чата?", okLabel: "Сбросить", danger: true }))) return;
     await api("/api/reset", { method: "POST" });
     $("settingsOverlay").hidden = true;
 };
@@ -756,7 +826,7 @@ $("btnTunnel").onclick = async () => {
         } else {
             // Сервер всё равно откажет без пароля — встретим пользователя у нужного поля.
             if (!lastState?.server?.hasPassword) {
-                alert("Туннель без пароля запрещён: любой со ссылкой получит доступ к машине.\nПоставь пароль — и попробуй снова.");
+                toast("Туннель без пароля запрещён: любой со ссылкой получит доступ к машине. Поставь пароль — и попробуй снова.", "warn");
                 await openSettings();
                 $("setPassword").focus();
                 return;
@@ -765,7 +835,7 @@ $("btnTunnel").onclick = async () => {
         }
         await refreshState();
     } catch (error) {
-        alert("Туннель: " + error.message);
+        toast("Туннель: " + error.message, "error");
     }
 };
 

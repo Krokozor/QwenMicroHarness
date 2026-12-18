@@ -15,6 +15,13 @@ public sealed class EventHub
 {
     private const int Capacity = 4096;
 
+    // camelCase — UI читает payload.type / payload.data. Внутренние данные (state/url/…)
+    // и так в нижнем регистре, поэтому политика меняет только конверт HubEvent (Type/Data).
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
     private readonly List<Channel<string>> _subscribers = [];
     private readonly object _gate = new();
 
@@ -43,7 +50,7 @@ public sealed class EventHub
 
     public void Publish(string type, object? data = null)
     {
-        var json = JsonSerializer.Serialize(new HubEvent(type, data));
+        var json = JsonSerializer.Serialize(new HubEvent(type, data), JsonOpts);
         List<Channel<string>> snapshot;
         lock (_gate)
         {
