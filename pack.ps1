@@ -35,6 +35,10 @@ dotnet publish (Join-Path $root "QwenMicroHarness.csproj") `
     -o $stage
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish упал с кодом $LASTEXITCODE" }
 
+# IIS-специфичное консольному дистрибутиву (Kestrel через exe) не нужно — убираем.
+Remove-Item (Join-Path $stage "web.config") -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $stage "aspnetcorev2_inprocess.dll") -ErrorAction SilentlyContinue
+
 if ($Variant -eq "full") {
     Write-Host "== cloudflared ==" -ForegroundColor Cyan
     $cfCandidates = @(

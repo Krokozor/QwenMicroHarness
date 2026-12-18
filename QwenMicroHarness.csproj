@@ -8,4 +8,11 @@
     <Description>Минималистичный агент-харнесс: 3 инструмента (shell/read_file/write_file) поверх ConPTY, OpenAI-совместимый LLM, встроенный CF-туннель.</Description>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- dist/ — артефакты сборок: SDK подхватывает их как content/none и publish
+         тащит в вывод. Исключаем, чтобы дистрибутив был чистым. -->
+    <Content Remove="dist/**" />
+    <None Remove="dist/**" />
+  </ItemGroup>
+
 </Project>
