@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QwenMicroHarness</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+</head>
+<body>
+  <header>
+    <div class="brand">Qwen<span>Micro</span>Harness</div>
+    <div class="status">
+      <span id="llmChip" class="chip" title="LLM endpoint">LLM: …</span>
+      <span id="tunnelChip" class="chip" title="CF-туннель">туннель: выкл</span>
+      <a id="tunnelLink" class="chip link" target="_blank" rel="noopener" hidden></a>
+      <button id="btnTunnel" class="chip btn" title="Запустить/остановить CF-туннель на web-интерфейс">▶ туннель</button>
+      <span id="shareChip" class="chip" title="Туннель на локальную модель">модель: выкл</span>
+      <button id="btnShare" class="chip btn" title="Поделиться локальной моделью с другом">📡 модель</button>
+    </div>
+    <button id="btnSettings" class="icon-btn" title="Настройки">⚙</button>
+  </header>
+
+  <main>
+    <section id="chatPanel">
+      <div id="messages"></div>
+      <div id="composer">
+        <textarea id="input" rows="2"
+          placeholder="Сообщение… (Enter — отправить, Shift+Enter — новая строка)"></textarea>
+        <div class="composer-buttons">
+          <button id="btnStop" class="danger" hidden title="Остановить агента">■ Стоп</button>
+          <button id="btnSend" title="Отправить">➤</button>
+        </div>
+      </div>
+    </section>
+
+    <aside id="consolePanel">
+      <div class="panel-header">
+        <span>Console <small>(PTY-сессии агента)</small></span>
+        <span id="sessionCount" class="muted"></span>
+      </div>
+      <div id="sessionList"></div>
+      <pre id="consoleOutput"><span class="muted">Сессий пока нет. Агент запустит терминал через shell-тулзу.</span></pre>
+    </aside>
+  </main>
+
+  <div id="settingsOverlay" class="overlay" hidden>
+    <div class="settings-box">
+      <h2>Настройки</h2>
+
+      <label>LLM Base URL
+        <input id="setBaseUrl" placeholder="http://127.0.0.1:8001/v1  (сервер друга или локальный llama-server)">
+      </label>
+      <label>API key
+        <input id="setApiKey" placeholder="пусто — без ключа">
+      </label>
+      <label>Model
+        <input id="setModel" placeholder="пусто — дефолт сервера">
+      </label>
+
+      <div class="row">
+        <label>Temperature
+          <input id="setTemp" type="number" step="0.1" min="0" max="2">
+        </label>
+        <label>Max tokens
+          <input id="setTokens" type="number" step="256" min="256">
+        </label>
+      </div>
+
+      <label>Рабочая папка агента
+        <input id="setWorkDir" placeholder="папка запуска харнесса">
+      </label>
+      <label>Пароль доступа (обязателен для туннеля!)
+        <input id="setPassword" type="password" placeholder="пусто — без пароля">
+      </label>
+      <label>cloudflared.exe
+        <input id="setCloudflared" placeholder="автопоиск: V:\Tunnel\CF, папка приложения, PATH">
+      </label>
+
+      <div class="row buttons">
+        <button id="btnSaveSettings" class="primary">Сохранить</button>
+        <button id="btnResetChat" class="danger">Сбросить чат</button>
+        <button id="btnCloseSettings">Закрыть</button>
+      </div>
+      <p class="hint">Порт и адрес привязки меняются в <code>data/settings.json</code> + рестарт. Сейчас: <span id="portLabel"></span></p>
+    </div>
+  </div>
+
+  <div id="shareOverlay" class="overlay" hidden>
+    <div class="settings-box">
+      <h2>📡 Поделиться моделью</h2>
+      <p class="hint">
+        Друг скопирует конфиг и вставит его у себя — и Квен будет работать на его компьютере,
+        а думать будет твоя модель. Ссылка работает, пока туннель запущен.
+      </p>
+
+      <div id="shareDetecting" class="muted" hidden>Ищем локальные модели…</div>
+      <div id="shareCandidates"></div>
+
+      <div id="shareRunning" hidden>
+        <p>Модель доступна по ссылке:</p>
+        <p><a id="shareUrlLink" class="chip link" target="_blank" rel="noopener"></a></p>
+        <label>Конфиг для друга — скопируй и отправь:
+          <textarea id="shareBundle" readonly rows="3"></textarea>
+        </label>
+        <div class="row buttons">
+          <button id="btnCopyBundle" class="primary">Скопировать конфиг</button>
+          <button id="btnShareStop" class="danger">Остановить туннель</button>
+        </div>
+      </div>
+
+      <div id="shareManual">
+        <label>Или укажи порт вручную (число или URL):
+          <input id="sharePortInput" placeholder="8001">
+        </label>
+        <button id="btnShareStart">Поделиться этим портом</button>
+      </div>
+
+      <div class="row buttons">
+        <button id="btnShareClose">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>QwenMicroHarness</RootNamespace>
+    <Description>Минималистичный агент-харнесс: 3 инструмента (shell/read_file/write_file) поверх ConPTY, OpenAI-совместимый LLM, встроенный CF-туннель.</Description>
+  </PropertyGroup>
+
+</Project>
